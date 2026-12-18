@@ -41,7 +41,7 @@ import { CATEGORY_UNKNOWN, languageOf } from '../parser/ParserUtils';
 import { tagQueryOf, GalleryDetailParser } from '../parser/GalleryDetailParser';
 import { errorText } from '../common/ErrorText';
 import { catColor, catLabel } from './CategoryStyle';
-import { CARD_RADIUS, ACTION_BAR_BTN_H, ACTION_BAR_H, ACTION_BAR_MARGIN, HDS_MATERIAL, JUMP_SHEET_H, PAGE_PADDING, THUMB_RADIUS, TOUCH_MIN, commentScoreColor, sheetBackdrop } from './Materials';
+import { CARD_RADIUS, ACTION_BAR_BTN_H, ACTION_BAR_H, ACTION_BAR_MARGIN, CONTENT_MAX_W, HDS_MATERIAL, JUMP_SHEET_H, PAGE_PADDING, THUMB_RADIUS, TOUCH_MIN, commentScoreColor, sheetBackdrop } from './Materials';
 import { commentDateText, commentScoreText } from '../common/CommentText';
 import { galleryGeometryId } from './GalleryRow';
 import { SkeletonBlock } from './Skeleton';
@@ -1201,6 +1201,8 @@ export struct GalleryDetailPage {
         // 头部（封面 / 评分 / 标签 / 评论 / 「预览」标题）作为一个 ListItem：
         // 预览网格必须是列表自己的行，不能再嵌同向可滚动组件（见 `gridSource` 注释）。
         ListItem() {
+        // 宽屏限宽要居中：`ListItem` 横向是 Start 对齐，只给 maxWidth 会贴左（实测 x=311）。
+        Row() {
         Column({ space: 10 }) {
           // 顶部避让：与 HDS 标题栏同高但放在滚动内容里（内容可钻到栏下，渐变模糊才有内容穿过）。
           Column().height(this.windowState.safeTop + TITLE_BAR_H)
@@ -1423,7 +1425,14 @@ export struct GalleryDetailPage {
           }
         }
         .width('100%')
+        // 宽屏限宽（官方「缩进布局」）：封面/标题/标签/评论限到 840 居中；
+        // 预览网格不跟着限（宽屏要更多列），所以只包头部这一段。
+        .layoutWeight(1)
+        .constraintSize({ maxWidth: CONTENT_MAX_W })
         .padding({ top: PAGE_PADDING })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
         }
         LazyForEach(this.gridSource, (row: PreviewRow) => {
           ListItem() {

@@ -3,7 +3,7 @@ import { HdsListItemCard, PrefixIcon, SuffixArrow, SuffixBadgeAndArrow } from '@
 import { SessionState } from '../state/SessionState';
 import { SiteSettings, siteSettings } from '../state/SiteSettings';
 import { WindowState } from '../state/WindowState';
-import { CARD_GAP, TAB_BAR_CLEARANCE } from './Materials';
+import { CARD_GAP, CONTENT_MAX_W, TAB_BAR_CLEARANCE } from './Materials';
 import { TITLE_BAR_H } from './NavStyle';
 import { EhSite } from '../network/EhUrl';
 import { VERSION_NAME } from 'BuildProfile';
@@ -44,6 +44,8 @@ export struct MyPage {
   private entries: MyEntry[] = MY_ENTRIES;
 
   build() {
+    // 宽屏限宽（官方「缩进布局」）：整页卡片限到 840 居中，避免在平板上被拉成一条长条。
+    Row() {
     Scroll(this.scroller) {
       Column({ space: CARD_GAP }) {
         // 顶部留白：给标题栏让位（`Blank` 在 `Scroll` 内是弹性占位，会撑出多余空白 → 用固定高 Column）。
@@ -94,5 +96,10 @@ export struct MyPage {
     .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .backgroundColor($r('app.color.bg_primary'))
     .scrollBar(BarState.Off)
+    .constraintSize({ maxWidth: CONTENT_MAX_W })
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
   }
 }

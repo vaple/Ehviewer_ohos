@@ -14,7 +14,7 @@ import { GalleryDetailParser } from '../parser/GalleryDetailParser';
 import { SiteSettings, siteSettings } from '../state/SiteSettings';
 import { DisplaySettings, displaySettings } from '../state/DisplaySettings';
 import { WindowState } from '../state/WindowState';
-import { CARD_GAP, CARD_RADIUS, COMMENT_BAR_H, COMMENT_BAR_MARGIN, PAGE_PADDING, TOUCH_MIN, commentScoreColor } from './Materials';
+import { CARD_GAP, CARD_RADIUS, COMMENT_BAR_H, COMMENT_BAR_MARGIN, CONTENT_MAX_W, PAGE_PADDING, TOUCH_MIN, commentScoreColor } from './Materials';
 import { commentDateText, commentScoreText } from '../common/CommentText';
 import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
 
@@ -150,6 +150,7 @@ export struct CommentsPage {
             }
             .width('100%')
             .layoutWeight(1)
+            .constraintSize({ maxWidth: CONTENT_MAX_W })
             .contentStartOffset(12)
             // 末尾留出胶囊占位：最后一条评论能滚到胶囊上方，不被压住。
             .contentEndOffset(this.windowState.safeBottom + COMMENT_BAR_MARGIN + COMMENT_BAR_H + 12)

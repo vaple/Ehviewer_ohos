@@ -30,6 +30,8 @@ import { VERSION_NAME } from 'BuildProfile';
 import { Logger } from '../common/Logger';
 
 const TAB_TITLES: string[] = ['热门', '订阅', '排行', '我的'];
+/** 排行档位胶囊的最大宽度（vp）：宽屏上居中显示，不拉满整行。 */
+const RANK_CHIPS_MAX_W: number = 480;
 
 /**
  * 应用主框架：`HdsNavigation` 路由根 + `HdsTabs` 底部四页签（热门/订阅/排行/我的）。
@@ -188,9 +190,16 @@ export struct AppShell {
       if (bottom.bottomRect.height > 0) {
         this.windowState.safeBottom = px2vp(bottom.bottomRect.height);
       }
+      // 左右避让：横屏时挖孔可能在左/右边缘（竖屏恒为 0）。取 system 与 cutout 的较大值。
+      const leftPx: number = Math.max(sys.leftRect.width, cutout.leftRect.width);
+      const rightPx: number = Math.max(sys.rightRect.width, cutout.rightRect.width);
+      this.windowState.safeLeft = leftPx > 0 ? px2vp(leftPx) : 0;
+      this.windowState.safeRight = rightPx > 0 ? px2vp(rightPx) : 0;
       // 只在数值变化时记（`onAreaChange` 会在每次尺寸变化时重读，别刷日志）。
       const line: string = `system=${sys.topRect.height} cutout=${cutout.topRect.height}` +
-        ` nav=${bottom.bottomRect.height} -> vp top=${this.windowState.safeTop} bottom=${this.windowState.safeBottom}`;
+        ` nav=${bottom.bottomRect.height} lr=${leftPx}/${rightPx}` +
+        ` -> vp top=${this.windowState.safeTop} bottom=${this.windowState.safeBottom}` +
+        ` l=${this.windowState.safeLeft} r=${this.windowState.safeRight}`;
       if (line !== this.lastSafeAreaLog) {
         this.lastSafeAreaLog = line;
         Logger.info('Shell', `safe area px: ${line}`);
@@ -358,10 +367,13 @@ export struct AppShell {
       })
         .width('100%')
         .height(36)
+        .constraintSize({ maxWidth: RANK_CHIPS_MAX_W })
     }
     .width('100%')
     .height(52)
     .padding({ left: PAGE_PADDING, right: PAGE_PADDING })
+    // 宽屏上限宽：4 个档位拉满 1900vp 时每段都是一个巨型按钮（手机形态被等比放大）。
+    .justifyContent(FlexAlign.Center)
   }
 
   @Builder
@@ -465,6 +477,8 @@ export struct AppShell {
     // 官方沉浸式：整块导航（标题栏 + 内容区）扩展到系统栏区域，安全区由 HDS/组件自行避让。
     // 不再用 `.padding({top})` 手动推下去（那会留一条平的窗口底色，见 FAQ faqs-arkui-897）。
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
+    // 横屏左右挖孔（竖屏恒 0）：根节点统一内缩，页面不用各写一份。
+    .padding({ left: this.windowState.safeLeft, right: this.windowState.safeRight })
     // 折叠屏展开 / 横竖屏切换后重新量安全区（尺寸变化 → 重读，不写死）。
     .onAreaChange(() => {
       this.applySafeArea();

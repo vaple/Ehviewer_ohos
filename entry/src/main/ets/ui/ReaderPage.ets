@@ -229,6 +229,8 @@ export struct ReaderPage {
 
   /** 沉浸切换的待触发定时器（单击延迟一拍，给双击让路；0 = 无待触发）。 */
   private immersiveTimer: number = 0;
+  /** 上一次单击是否落在「翻页区」（边缘 30%）：边缘双击 = 连翻两页，不再触发缩放。 */
+  private lastTapEdge: boolean = false;
   /** 上次双击的时间戳：第二次抬起同样会触发 `count:1`，靠它压住紧随其后的那一次单击。 */
   private lastDoubleTap: number = 0;
 
@@ -263,6 +265,73 @@ export struct ReaderPage {
       clearTimeout(this.immersiveTimer);
       this.immersiveTimer = 0;
     }
+  }
+
+  /** 读单击位置（组件局部坐标，vp）；拿不到时按「中间」处理（只切操作栏，绝不误翻页）。 */
+  private tapLocalX(e: GestureEvent): number {
+    const fingers: FingerInfo[] = e.fingerList;
+    if (fingers !== undefined && fingers.length > 0 && fingers[0].localX >= 0) {
+      return fingers[0].localX;
+    }
+    return -1;
+  }
+
+  /** 横向翻一页（`forward` = 阅读顺序的下一页）。RTL 的显示索引与页码相反，所以翻页方向要跟着反。 */
+  private turnPage(forward: boolean): void {
+    const rtl: boolean = this.readerConfig.readerDirection === ReadingDirection.RTL;
+    if (forward !== rtl) {
+      this.controller.showNext();
+    } else {
+      this.controller.showPrevious();
+    }
+  }
+
+  /** 纵向：上下滚约一屏（`forward` = 往下）。 */
+  private scrollScreen(forward: boolean): void {
+    const h: number = this.viewH > 0 ? this.viewH : 800;
+    this.listScroller.scrollBy(0, forward ? h * 0.9 : -h * 0.9);
+  }
+
+  /**
+   * 阅读区单击：**按位置分派**（用户 2026-11-29 定稿）。
+   *
+   * - 左侧 30% = 上一页、右侧 30% = 下一页（立即生效，不等双击窗口）；
+   * - 中间 40% = 显示/隐藏操作栏（沿用延迟一拍的做法，给双击缩放让路）；
+   * - 放大态 / `tapZones = 0` / 还在加载：一律只切操作栏（放大后边缘是平移区，翻页会误触）；
+   * - 纵向模式没有「页」：左右分区改成上下滚一屏；
+   * - RTL 左右互换（以**阅读顺序**的下一页为准，复用 `toPage` 的映射）；
+   * - 边缘双击不缩放：那是两次单击（连翻两页），快速连点是读者的正常动作。
+   */
+  private onReaderTap(x: number): void {
+    if (this.scrolling) {
+      return;
+    }
+    // 双击后的第二次抬起也会派发 `count:1`：用 `lastDoubleTap` 压掉（与原来一致）。
+    if (Date.now() - this.lastDoubleTap < 350) {
+      return;
+    }
+    const zoomed: boolean = this.imgScale > ZOOM_MIN;
+    const zones: boolean = this.readerConfig.tapZones === 1 && !zoomed && this.total > 0;
+    const w: number = this.viewW;
+    if (!zones || x < 0 || w <= 0) {
+      this.lastTapEdge = false;
+      this.toggleImmersiveSoon();
+      return;
+    }
+    const edge: boolean = x < w * 0.3 || x > w * 0.7;
+    this.lastTapEdge = edge;
+    if (!edge) {
+      this.toggleImmersiveSoon();
+      return;
+    }
+    // 左侧那 30% 是不是「下一页」取决于阅读方向：RTL 从右往左读。
+    const rtl: boolean = this.readerConfig.readerDirection === ReadingDirection.RTL;
+    const forward: boolean = rtl ? x < w * 0.3 : x > w * 0.7;
+    if (this.readerConfig.readerDirection === ReadingDirection.VERTICAL) {
+      this.scrollScreen(forward);
+      return;
+    }
+    this.turnPage(forward);
   }
   /** 常亮：阅读时保持屏幕常亮。失败记日志 + 人话，不阻塞阅读。 */
   private async setKeepScreenOn(on: boolean): Promise<void> {
@@ -675,8 +744,8 @@ export struct ReaderPage {
         GestureGroup(GestureMode.Parallel,
           // 单击/双击都限制移动阈值：超过就是滑动，分别让给 Swiper / 平移。
           TapGesture({ count: 1, distanceThreshold: ReaderPage.TAP_SLOP })
-            .onAction(() => {
-              this.toggleImmersiveSoon();
+            .onAction((e: GestureEvent) => {
+              this.onReaderTap(this.tapLocalX(e));
             }),
           PinchGesture({ fingers: 2 })
             .onActionStart(() => { this.pinchBase = this.imgScale; })
@@ -696,6 +765,10 @@ export struct ReaderPage {
             }),
           TapGesture({ count: 2, distanceThreshold: ReaderPage.TAP_SLOP })
             .onAction(() => {
+              // 边缘双击 = 两次单击（已经连翻两页），不再缩放；中间双击照旧放大/复位。
+              if (this.readerConfig.tapZones === 1 && this.imgScale <= ZOOM_MIN && this.lastTapEdge) {
+                return;
+              }
               this.cancelImmersiveSoon();
               this.lastDoubleTap = Date.now();
               this.applyDoubleTap();
@@ -1239,10 +1312,15 @@ export struct ReaderPage {
     // 纵向**不做双击放大、也不做捏合**：这是刻意的取舍，理由见 `verticalList` 开头那段。
     .gesture(
       TapGesture({ count: 1, distanceThreshold: ReaderPage.TAP_SLOP })
-        .onAction(() => {
-          this.toggleImmersiveSoon();
+        .onAction((e: GestureEvent) => {
+          this.onReaderTap(this.tapLocalX(e));
         })
     )
+    .onAreaChange((_old: Area, now: Area) => {
+      // 纵向也要知道视口尺寸：左右分区滚一屏要用高度，分区宽度要用宽度。
+      this.viewW = Number(now.width);
+      this.viewH = Number(now.height);
+    })
     .onScrollStart(() => {
       this.scrolling = true;
       // 一开始滚就取消待触发的单击（否则快速一划会被当成单击切操作栏）。

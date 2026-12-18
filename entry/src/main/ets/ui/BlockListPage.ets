@@ -7,7 +7,7 @@ import { FilterDao } from '../db/dao/FilterDao';
 import { DbHelper } from '../db/DbHelper';
 import { Logger } from '../common/Logger';
 import { HdsNavDestination } from '@kit.UIDesignKit';
-import { CARD_GAP, CARD_RADIUS, PAGE_PADDING } from './Materials';
+import { CARD_GAP, CARD_RADIUS, CONTENT_MAX_W_WIDE, PAGE_PADDING } from './Materials';
 import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
 import { WindowState } from '../state/WindowState';
 
@@ -360,6 +360,7 @@ export struct BlockListPage {
       }
       .width('100%')
       .height('100%')
+      .constraintSize({ maxWidth: CONTENT_MAX_W_WIDE })
       .padding({ left: PAGE_PADDING, right: PAGE_PADDING })
       .scrollBar(BarState.Off)
       .backgroundColor($r('app.color.bg_primary'))

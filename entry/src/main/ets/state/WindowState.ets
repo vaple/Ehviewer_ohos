@@ -13,4 +13,8 @@ export class WindowState {
   @Trace safeTop: number = 0;
   /** 底部手势条 / 导航条高度（vp）。 */
   @Trace safeBottom: number = 0;
+  /** 左侧避让（vp）：手机横屏时挖孔/系统栏可能落在左边缘，内容不能钻到下面。 */
+  @Trace safeLeft: number = 0;
+  /** 右侧避让（vp）；同上。 */
+  @Trace safeRight: number = 0;
 }

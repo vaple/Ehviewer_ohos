@@ -16,7 +16,7 @@ import { SessionState } from '../state/SessionState';
 import { WindowState } from '../state/WindowState';
 import { DownloadSettings, downloadSettings, clampConcurrency } from '../state/DownloadSettings';
 import { HdsListItemCard, HdsNavDestination, PrefixIcon, SuffixArrow, SuffixBadge, SuffixButton, SuffixSelect, SuffixSwitch } from '@kit.UIDesignKit';
-import { CARD_GAP, CARD_RADIUS, PAGE_PADDING, sheetBackdrop } from './Materials';
+import { CARD_GAP, CARD_RADIUS, CONTENT_MAX_W, PAGE_PADDING, sheetBackdrop } from './Materials';
 import { TITLE_BAR_H } from './NavStyle';
 import { BundleStorage, CacheManager } from '../service/CacheManager';
 import { formatBytes } from '../common/Bytes';
@@ -54,6 +54,8 @@ const THUMB_SIZE_OPTIONS: ThumbSizeOption[] = [
 /** `SuffixSelect` 用的纯文本选项：从 `THUMB_SIZE_OPTIONS` 派生（单一来源，避免文案漂移）。 */
 const THUMB_SIZE_LABELS: string[] = THUMB_SIZE_OPTIONS.map((o: ThumbSizeOption) => o.label);
 
+/** 点击翻页区域（下标即 `ReaderSettings.tapZones`：0=关闭 / 1=三段）。 */
+const TAP_ZONE_LABELS: string[] = ['关闭', '三段'];
 /** 显示模式选项（下标即 `DisplaySettings.displayMode`：0 跟随系统 / 1 浅色 / 2 深色）。 */
 const DISPLAY_MODE_LABELS: string[] = ['跟随系统', '浅色', '深色'];
 
@@ -905,6 +907,22 @@ export struct SettingsPage {
             }
 
             SubHeaderV2({ title: new SubHeaderV2Title({ primaryTitle: '阅读' }) })
+            // 点击区域：宽屏平板最常见的手势（左右边缘点一下翻页），手机上也能用；默认开启三段。
+            HdsListItemCard({
+              textItem: {
+                primaryText: { text: '点击翻页区域' },
+                secondaryText: { text: this.readerConfig.tapZones === 1
+                  ? '左右 30% 翻页，中间 40% 显示/隐藏操作栏' : '单击只显示/隐藏操作栏，翻页用手势' }
+              },
+              suffixItem: new SuffixSelect({
+                value: TAP_ZONE_LABELS[this.readerConfig.tapZones],
+                optionValues: TAP_ZONE_LABELS,
+                optionSymbol: [],
+                onSelect: (index: number, _text: string) => {
+                  this.readerConfig.tapZones = index;
+                }
+              })
+            })
             // 预加载窗口：0–10 可调（前向/后向各一个滑块）；阅读器取 `ReaderSettings` 的实时值。
             Column() {
               Column({ space: 10 }) {
@@ -1071,6 +1089,7 @@ export struct SettingsPage {
         }
         .width('100%')
         .height('100%')
+        .constraintSize({ maxWidth: CONTENT_MAX_W })
         .backgroundColor($r('app.color.bg_primary'))
       }
     }

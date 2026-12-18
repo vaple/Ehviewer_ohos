@@ -6,7 +6,7 @@ import { downloadManager } from '../service/DownloadManager';
 import { DownloadDao } from '../db/dao/DownloadDao';
 import { formatBytes } from '../common/Bytes';
 import { DetailParam } from '../model/DetailParam';
-import { CARD_GAP, CARD_RADIUS, PAGE_PADDING } from './Materials';
+import { CARD_GAP, CARD_RADIUS, CONTENT_MAX_W_WIDE, PAGE_PADDING } from './Materials';
 import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
 import { WindowState } from '../state/WindowState';
 import { SiteSettings, siteSettings } from '../state/SiteSettings';
@@ -246,6 +246,7 @@ export struct DownloadsPage {
       .height('100%')
       .padding({ left: PAGE_PADDING, right: PAGE_PADDING })
       .scrollBar(BarState.Off)
+      .constraintSize({ maxWidth: CONTENT_MAX_W_WIDE })
       .backgroundColor($r('app.color.bg_primary'))
       .onAppear(() => {
         this.load();

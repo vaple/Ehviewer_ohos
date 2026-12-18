@@ -95,6 +95,14 @@ export function sheetBackdrop(): SheetBackdrop {
 
 /** 页面横向留白（vp）。与 HDS `HdsListItemCard` 自带的 16vp 侧缩进对齐（同页不允许两套栅格）。 */
 export const PAGE_PADDING: number = 16;
+
+/**
+ * 内容最大宽度（vp，官方「缩进布局」）：宽屏上通栏的文字/表单行会拉到 1600+vp，读起来要左右甩头。
+ * 推送页（设置/我的/评论/下载/屏蔽）统一限到 840 居中；列表页的工具栏可以更宽，另给 `CONTENT_MAX_W_WIDE`。
+ */
+export const CONTENT_MAX_W: number = 840;
+/** 列表页（含筛选工具栏）的内容最大宽度：比纯文字页宽一档，2 列卡片仍能排得开。 */
+export const CONTENT_MAX_W_WIDE: number = 1000;
 /** 卡片圆角（vp）。 */
 export const CARD_RADIUS: number = 16;
 /** 卡片间距（vp）。 */

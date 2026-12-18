@@ -35,7 +35,7 @@ import { QuickSearchSheet } from './QuickSearchSheet';
 import { FilterPanel } from './FilterPanel';
 import { SearchHistoryPanel } from './SearchHistoryPanel';
 import { SCOPES, scopeShort } from '../search/FilterCatalog';
-import { CARD_GAP, PAGE_PADDING, TOUCH_MIN, sheetBackdrop } from './Materials';
+import { CARD_GAP, CONTENT_MAX_W_WIDE, PAGE_PADDING, TOUCH_MIN, sheetBackdrop } from './Materials';
 import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
 import { RefreshSpinner } from './RefreshSpinner';
 
@@ -1119,6 +1119,7 @@ export struct SearchPage {
           }
           .width('100%')
           .height('100%')
+          .constraintSize({ maxWidth: CONTENT_MAX_W_WIDE })
           .cachedCount(4)
           // 预取：滚到尾部窗口就问一次（`getData` 不再有副作用）。
           .onScrollIndex((_start: number, end: number) => {

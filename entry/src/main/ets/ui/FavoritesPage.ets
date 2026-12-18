@@ -23,7 +23,7 @@ import { GalleryRowSkeleton, SKELETON_ROW_INDICES } from './GalleryRowSkeleton';
 import { ImageStore } from '../service/ImageStore';
 import { catLabel } from './CategoryStyle';
 import { FavCatSheet, FavCatOption } from './FavCatSheet';
-import { CARD_GAP, PAGE_PADDING, TOUCH_MIN, sheetBackdrop } from './Materials';
+import { CARD_GAP, CONTENT_MAX_W_WIDE, PAGE_PADDING, TOUCH_MIN, sheetBackdrop } from './Materials';
 import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
 import { RefreshSpinner } from './RefreshSpinner';
 
@@ -1023,6 +1023,7 @@ export struct FavoritesPage {
               }
               .width('100%')
               .height('100%')
+              .constraintSize({ maxWidth: CONTENT_MAX_W_WIDE })
               .cachedCount(4)
               // 预取：滚到尾部窗口就问一次（`getData` 不再有副作用）。
               // **列表为空时不翻页**：空列表也会产生滚动回调，翻页会把状态带进
