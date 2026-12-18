@@ -670,8 +670,9 @@ export struct SettingsPage {
       .borderRadius(CARD_RADIUS)
     }
     .width('100%')
-    // 外缩交给 Scroll 内容的内边距（实测那一层已经有 54px，`HdsListItemCard` 正是从 54px 起）；
-    // 这里再加 padding 会让卡片比别的设置项窄一圈（实测 81 vs 54）。
+    // 与 `HdsListItemCard` 同外缩：实测 HDS 卡在 840vp 内容列里再缩 24vp（列 1016..2654、卡 1062..2608），
+    // 自绘卡不缩就会宽 48px（用户看到「宽度不统一」）。
+    .padding({ left: 24, right: 24 })
     .margin({ bottom: CARD_GAP })
   }
 
@@ -968,7 +969,7 @@ export struct SettingsPage {
               .fontSize(12)
               .fontColor($r('app.color.text_secondary'))
               .width('100%')
-              .padding({ left: 16, right: 16 })
+              .padding({ left: 40, right: 40 })
               .margin({ bottom: CARD_GAP })
 
             SubHeaderV2({ title: new SubHeaderV2Title({ primaryTitle: '下载' }) })

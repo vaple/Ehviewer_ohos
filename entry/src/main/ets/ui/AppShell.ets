@@ -6,7 +6,6 @@ import { DiscoverListPage } from './DiscoverListPage';
 import { TopListPage } from './TopListPage';
 import { MyPage } from './MyPage';
 import { GalleryDetailPage } from './GalleryDetailPage';
-import { CommentsPage } from './CommentsPage';
 import { FavoritesPage } from './FavoritesPage';
 import { HistoryPage } from './HistoryPage';
 import { BlockListPage } from './BlockListPage';
@@ -384,8 +383,6 @@ export struct AppShell {
       SearchPage();
     } else if (name === '详情') {
       GalleryDetailPage();
-    } else if (name === '评论') {
-      CommentsPage();
     } else if (name === '收藏') {
       FavoritesPage();
     } else if (name === '历史') {

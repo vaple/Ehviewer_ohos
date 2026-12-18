@@ -108,6 +108,8 @@ export const CONTENT_MAX_W: number = 840;
  * 所以宽屏一律显式 `SheetType.CENTER` + 定宽。
  */
 export const SHEET_WIDE_W: number = 640;
+/** 评论半模态的宽度（vp）：长评论需要可读宽度，640 太窄。 */
+export const SHEET_COMMENTS_W: number = 900;
 /** 列表页（含筛选工具栏）的内容最大宽度：比纯文字页宽一档，2 列卡片仍能排得开。 */
 export const CONTENT_MAX_W_WIDE: number = 1000;
 /** 卡片圆角（vp）。 */

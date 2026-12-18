@@ -41,7 +41,7 @@ import { CATEGORY_UNKNOWN, languageOf } from '../parser/ParserUtils';
 import { tagQueryOf, GalleryDetailParser } from '../parser/GalleryDetailParser';
 import { errorText } from '../common/ErrorText';
 import { catColor, catLabel } from './CategoryStyle';
-import { CARD_RADIUS, ACTION_BAR_BTN_H, ACTION_BAR_H, ACTION_BAR_MARGIN, CONTENT_MAX_W, HDS_MATERIAL, JUMP_SHEET_H, PAGE_PADDING, SHEET_WIDE_W, THUMB_RADIUS, TOUCH_MIN, commentScoreColor, sheetBackdrop } from './Materials';
+import { CARD_RADIUS, ACTION_BAR_BTN_H, ACTION_BAR_H, ACTION_BAR_MARGIN, CONTENT_MAX_W, HDS_MATERIAL, JUMP_SHEET_H, PAGE_PADDING, SHEET_COMMENTS_W, SHEET_WIDE_W, THUMB_RADIUS, TOUCH_MIN, commentScoreColor, sheetBackdrop } from './Materials';
 import { commentDateText, commentScoreText } from '../common/CommentText';
 import { galleryGeometryId } from './GalleryRow';
 import { SkeletonBlock } from './Skeleton';
@@ -146,6 +146,9 @@ export struct GalleryDetailPage {
    * 同一次只能挂一个半模态（同一节点挂两个 `bindSheet` 会静默失效），所以用 kind 切内容，不要并列写多个。
    */
   @Local sheetKind: number = 0;
+  /** 评论半模态里的草稿（发表评论就地做，不再跳独立页）。 */
+  @Local commentDraft: string = '';
+  @Local commentBusy: boolean = false;
   /** 标签释义半模态的原文（`ns`/`tag` 都是站点原串；`showSheet = true` 之前必须先写好，见 `ui/AGENTS.md` #20）。 */
   @Local explainNs: string = '';
   @Local explainTag: string = '';
@@ -631,6 +634,41 @@ export struct GalleryDetailPage {
     }, 0);
   }
 
+  /** 打开「全部评论」半模态：数据就是详情自带的 `comments`（全量），不需要额外请求。 */
+  private openCommentsSheet(): void {
+    if (this.showSheet) {
+      return;
+    }
+    this.sheetKind = 5;
+    this.showSheet = true;
+  }
+
+  /** 发表评论：成功后接口返回最新评论列表，就地替换（不再跳独立评论页）。 */
+  private async sendComment(): Promise<void> {
+    if (this.data === null || this.commentBusy) {
+      return;
+    }
+    const d: GalleryDetail = this.data;
+    const text: string = this.commentDraft.trim();
+    if (text.length === 0 || d.apiUid < 0 || d.apiKey.length === 0) {
+      return;
+    }
+    this.commentBusy = true;
+    try {
+      const site: EhSite = this.siteConfig.site;
+      const cookies: CookieStore = new CookieStore();
+      await cookies.init(this.context());
+      const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
+      this.comments = await client.postComment(site, d.gid, d.token, text);
+      this.commentDraft = '';
+      this.message = '';
+    } catch (e) {
+      Logger.error('Detail', `comment failed gid=${this.gid}: ${e}`);
+      this.message = '评论失败，草稿已保留';
+    }
+    this.commentBusy = false;
+  }
+
   /** 打开标签释义半模态（同样复用那一个 `bindSheet` 与 `sheetKind`）。 */
   private openExplainSheet(ns: string, tag: string): void {
     // 内容在 builder 构建时才读：先把原串落地，再打开（`ui/AGENTS.md` #20）。
@@ -900,6 +938,106 @@ export struct GalleryDetailPage {
     .padding({ left: 16, right: 16, top: 8, bottom: 16 })
   }
 
+  /**
+   * 全部评论半模态：列表用 `List.divider`（不铺卡片，光感材质才能透出来）+ 底部发表评论条。
+   * 数据就是详情自带的 `comments`（全量），发表成功后接口返回最新列表就地替换。
+   */
+  @Builder
+  commentsSheet() {
+    Column({ space: 0 }) {
+      if (this.comments.length === 0) {
+        Column({ space: 6 }) {
+          Text('还没有评论')
+            .fontSize(14)
+            .fontColor($r('app.color.text_primary'))
+          Text('在下面写第一条评论。')
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+      } else {
+        List() {
+          Repeat(this.comments)
+            .virtualScroll({ reusable: false })
+            .each((ri: RepeatItem<GalleryComment>) => {
+              ListItem() {
+                Column({ space: 4 }) {
+                  // 分数只染数字（正分品牌色 / 负分危险色），整行染色会盖掉用户名的次级灰。
+                  Text() {
+                    Span(`${ri.item.user} · ${commentDateText(ri.item.time)}`)
+                      .fontColor($r('app.color.text_secondary'))
+                    Span(ri.item.score !== undefined ? ` · ${commentScoreText(ri.item.score)}` : '')
+                      .fontColor(commentScoreColor(ri.item.score))
+                  }
+                  .fontSize(12)
+                  .width('100%')
+                  .textAlign(TextAlign.Start)
+                  Text(ri.item.text)
+                    .fontSize(13)
+                    .fontColor($r('app.color.text_primary'))
+                    .width('100%')
+                    .textAlign(TextAlign.Start)
+                }
+                .width('100%')
+                .padding({ top: 12, bottom: 12 })
+                .alignItems(HorizontalAlign.Start)
+              }
+            })
+            .key((comment: GalleryComment) => `${comment.id}`)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        // 分隔线而不是卡片：卡片会把半模态的材质整块挡死，看起来就不「光感」了。
+        .divider({
+          strokeWidth: 1,
+          color: $r('app.color.divider'),
+          startMargin: 0,
+          endMargin: 0
+        })
+      }
+
+      // 发表评论：底部一条（`bindSheet` 会自己做键盘避让；输入框底色必须透明，否则盖死材质）。
+      Row({ space: 8 }) {
+        TextInput({ placeholder: '写下你的评论', text: this.commentDraft })
+          .layoutWeight(1)
+          .height(40)
+          .backgroundColor(Color.Transparent)
+          .placeholderColor($r('app.color.text_secondary'))
+          .enabled(!this.commentBusy)
+          .onChange((value: string) => {
+            this.commentDraft = value;
+          })
+        Stack() {
+          if (this.commentBusy) {
+            LoadingProgress().width(20).height(20).color(Color.White)
+          } else {
+            SymbolGlyph($r('sys.symbol.paperplane_fill'))
+              .fontSize(18)
+              .fontColor([Color.White])
+          }
+        }
+        .width(TOUCH_MIN)
+        .height(TOUCH_MIN)
+        .borderRadius(TOUCH_MIN / 2)
+        .backgroundColor($r('sys.color.comp_background_emphasize'))
+        .accessibilityText(this.commentBusy ? '发送中' : '发送')
+        .onClick(() => {
+          this.sendComment();
+        })
+      }
+      .width('100%')
+      .padding({ top: 12, bottom: 16 })
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 16, right: 16 })
+  }
+
   @Builder
   sheetContent() {
     Column() {
@@ -920,6 +1058,8 @@ export struct GalleryDetailPage {
         })
       } else if (this.sheetKind === 4) {
         this.explainSheet()
+      } else if (this.sheetKind === 5) {
+        this.commentsSheet()
       } else {
         this.downloadSheet()
       }
@@ -1299,95 +1439,125 @@ export struct GalleryDetailPage {
   /** 头部标签卡：按命名空间分组。 */
   @Builder
   headTags() {
-  Column() {
-    Repeat(this.tagGroups)
-      .each((ri: RepeatItem<TagGroup>) => {
-        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
-          NsLabel({ ns: ri.item.namespace })
-          Repeat(ri.item.tags)
-            .each((ti: RepeatItem<string>) => {
-              TagChip({
-                ns: ri.item.namespace, tag: ti.item,
-                onSearch: (ns: string, tag: string) => {
-                  this.openTagSearch(ns, tag);
-                },
-                onExcludeSearch: (ns: string, tag: string) => {
-                  this.openTagExcludeSearch(ns, tag);
-                },
-                onCopy: (ns: string, tag: string) => {
-                  this.copyTagText(tagQueryOf(ns, tag));
-                },
-                onBlock: (ns: string, tag: string) => {
-                  const tagQuery: string = tagQueryOf(ns, tag);
-                  this.confirmBlock(tagQuery, tagQuery, '标签');
-                },
-                onExplain: (ns: string, tag: string) => {
-                  this.openExplainSheet(ns, tag);
-                }
-              })
-            })
-            .key((tag: string, index: number) => `${index}:${tag}`)
-        }
-        .width('100%')
-      })
-      .key((group: TagGroup) => group.namespace)
-  }
-  .width('100%')
-  .padding(8)
-  .backgroundColor($r('app.color.bg_secondary'))
-  .borderRadius(CARD_RADIUS)
+    Column({ space: 2 }) {
+      Repeat(this.tagGroups)
+        .each((ri: RepeatItem<TagGroup>) => {
+          // 标签列与 chip 列分开：`Flex` 只包 chip，换行后的 chip 才会继续对齐在 chip 列，
+          // 而不是回到整行最左侧（真机截图里「女性」组换行后三个 chip 跑到标签底下）。
+          Row({ space: 4 }) {
+            Column() {
+              NsLabel({ ns: ri.item.namespace })
+            }
+            .constraintSize({ minWidth: 52 })
+            .alignItems(HorizontalAlign.Start)
+
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
+              Repeat(ri.item.tags)
+                .each((ti: RepeatItem<string>) => {
+                  TagChip({
+                    ns: ri.item.namespace, tag: ti.item,
+                    onSearch: (ns: string, tag: string) => {
+                      this.openTagSearch(ns, tag);
+                    },
+                    onExcludeSearch: (ns: string, tag: string) => {
+                      this.openTagExcludeSearch(ns, tag);
+                    },
+                    onCopy: (ns: string, tag: string) => {
+                      this.copyTagText(tagQueryOf(ns, tag));
+                    },
+                    onBlock: (ns: string, tag: string) => {
+                      const tagQuery: string = tagQueryOf(ns, tag);
+                      this.confirmBlock(tagQuery, tagQuery, '标签');
+                    },
+                    onExplain: (ns: string, tag: string) => {
+                      this.openExplainSheet(ns, tag);
+                    }
+                  })
+                })
+                .key((tag: string, index: number) => `${index}:${tag}`)
+            }
+            .layoutWeight(1)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Top)
+        })
+        .key((group: TagGroup) => group.namespace)
+    }
+    .width('100%')
+    .padding(8)
+    .backgroundColor($r('app.color.bg_secondary'))
+    .borderRadius(CARD_RADIUS)
+    .alignItems(HorizontalAlign.Start)
   }
 
   /** 头部评论区：分区标题 + 前 3 条 + 「查看全部」。 */
   @Builder
   headComments() {
-  Column() {
-    SubHeaderV2({ title: new SubHeaderV2Title({ primaryTitle: '评论' }) })
-  }
-  .width('calc(100% + 32vp)')
-  if (this.comments.length === 0) {
-    Text('暂无评论')
-      .fontSize(12)
-      .fontColor($r('app.color.text_secondary'))
-      .width('100%')
-  } else {
-    Repeat(this.comments.slice(0, 3))
-      .each((ri: RepeatItem<GalleryComment>) => {
-        Column({ space: 2 }) {
-          // 分数只染数字：整行染色会让长用户名也跟着变色，读起来反而更乱。
-          Text() {
-            Span(`${ri.item.user} · ${commentDateText(ri.item.time)}`)
-              .fontColor($r('app.color.text_secondary'))
-            Span(ri.item.score !== undefined ? ` · ${commentScoreText(ri.item.score)}` : '')
-              .fontColor(commentScoreColor(ri.item.score))
-          }
-          .fontSize(12)
-          .width('100%')
-          Text(ri.item.text)
-            .fontSize(13)
-            .fontColor($r('app.color.text_primary'))
-            .width('100%')
-            // 宽屏右栏很宽：正文限到 720vp，一行字数才回到可读范围。
-            .constraintSize({ maxWidth: 720 })
-        }
+    Column({ space: 2 }) {
+      // 评论块整块做成一张卡：与左栏的封面/评分/标签卡同一形态；
+      // 宽屏右栏因此不再是「裸文字 + 半屏空白」，卡片高度随内容。
+      Text('评论')
+        .fontSize(16)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
         .width('100%')
-        .padding({ top: 6, bottom: 6 })
+        .padding({ bottom: 4 })
+
+      if (this.comments.length === 0) {
+        Text('还没有评论')
+          .fontSize(12)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+          .padding({ top: 4, bottom: 4 })
+      } else {
+        Repeat(this.comments.slice(0, 3))
+          .each((ri: RepeatItem<GalleryComment>) => {
+            Column({ space: 2 }) {
+              // 分数只染数字：整行染色会让长用户名也跟着变色，读起来反而更乱。
+              Text() {
+                Span(`${ri.item.user} · ${commentDateText(ri.item.time)}`)
+                  .fontColor($r('app.color.text_secondary'))
+                Span(ri.item.score !== undefined ? ` · ${commentScoreText(ri.item.score)}` : '')
+                  .fontColor(commentScoreColor(ri.item.score))
+              }
+              .fontSize(12)
+              .width('100%')
+              .textAlign(TextAlign.Start)
+              Text(ri.item.text)
+                .fontSize(13)
+                .fontColor($r('app.color.text_primary'))
+                .width('100%')
+                .textAlign(TextAlign.Start)
+                // 详情页只做摘要：2 行截断，全文在「全部评论」半模态里看。
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .width('100%')
+            .padding({ top: 6, bottom: 6 })
+            .alignItems(HorizontalAlign.Start)
+          })
+          .key((comment: GalleryComment) => `${comment.id}`)
+      }
+
+      Row() {
+        Text(this.comments.length > 0
+          ? `全部 ${this.comments.length} 条评论` : '还没有评论')
+          .fontSize(13)
+          .fontColor($r('sys.color.brand'))
+          .layoutWeight(1)
+          .textAlign(TextAlign.Start)
+      }
+      .width('100%')
+      .padding({ top: 6, bottom: 2 })
+      .onClick(() => {
+        this.openCommentsSheet();
       })
-      .key((comment: GalleryComment) => `${comment.id}`)
-  }
-  Row() {
-    Text(this.comments.length > 0
-      ? `${this.comments.length} 条评论 · 查看全部` : '去评论')
-      .fontSize(13)
-      .fontColor($r('sys.color.brand'))
-      .layoutWeight(1)
-  }
-  .width('100%')
-  .padding({ top: 4, bottom: 4 })
-  .onClick(() => {
-    const param: DetailParam = { gid: this.gid, token: this.token };
-    this.pageStack?.pushPathByName('评论', param);
-  })
+    }
+    .width('100%')
+    .padding(12)
+    .backgroundColor($r('app.color.bg_secondary'))
+    .borderRadius(CARD_RADIUS)
+    .alignItems(HorizontalAlign.Start)
   }
 
   /** 窗口尺寸（官方 `@Env`，vp）：宽屏头部两栏用。 */
@@ -1448,7 +1618,6 @@ export struct GalleryDetailPage {
               Column({ space: 10 }) {
                 this.headCover()
                 this.headRating()
-                this.headTags()
               }
               .layoutWeight(4)
               Column({ space: 10 }) {
@@ -1458,6 +1627,8 @@ export struct GalleryDetailPage {
             }
             .width('100%')
             .alignItems(VerticalAlign.Top)
+            // 标签卡放到两栏下方通栏：标签是 chip，宽度越大排得越顺；同时把右栏评论卡的高度差补平。
+            this.headTags()
           } else {
             Column({ space: 10 }) {
               this.headRating()
@@ -1467,10 +1638,13 @@ export struct GalleryDetailPage {
             .width('100%')
           }
           // 阅读入口移到屏幕底部的动作条（滚动时收起/回来），内容区不再单占一张卡。
-          Column() {
-            SubHeaderV2({ title: new SubHeaderV2Title({ primaryTitle: '预览' }) })
-          }
-          .width('calc(100% + 32vp)')
+          // 与「评论」同理：宽屏下标题要和预览网格同一条左边界，不套自带 16vp 内缩的 `SubHeaderV2`。
+          Text('预览')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+            .width('100%')
+            .padding({ top: 8, bottom: 4 })
           }
         }
         .width('100%')
@@ -1578,12 +1752,17 @@ export struct GalleryDetailPage {
       .bindSheet($$this.showSheet, this.sheetContent(), {
         // 宽屏：默认「跟手」样式只有 ~360vp 宽且不吃 detents（实测底部 42% 空白），显式改居中 + 定宽。
         preferType: this.wideSheet() ? SheetType.CENTER : undefined,
-        width: this.wideSheet() ? SHEET_WIDE_W : undefined,
-        title: { title: this.sheetKind === 1 ? '选择收藏夹' : (this.sheetKind === 3 ? '跳页' : (this.sheetKind === 4 ? '标签释义' : '下载')) },
-        // 跳页按内容定高；收藏 / 下载 / 释义都用中/大两档（释义正文长，靠大档 + 内部滚动）。
+        // 评论要可读宽度（长评论 640 太窄）；其他半模态沿用 640。
+        width: this.wideSheet() ? (this.sheetKind === 5 ? SHEET_COMMENTS_W : SHEET_WIDE_W) : undefined,
+        title: { title: this.sheetKind === 1 ? '选择收藏夹'
+          : (this.sheetKind === 3 ? '跳页'
+            : (this.sheetKind === 4 ? '标签释义' : (this.sheetKind === 5 ? `评论 · ${this.comments.length} 条` : '下载'))) },
+        // 跳页按内容定高；评论要尽量高（列表 + 输入条）；其余中/大两档。
         detents: this.sheetKind === 3
           ? [JUMP_SHEET_H]
-          : [SheetSize.MEDIUM, SheetSize.LARGE],
+          : (this.sheetKind === 5 ? [SheetSize.LARGE] : [SheetSize.MEDIUM, SheetSize.LARGE]),
+        // `CENTER` 样式下 `detents` 不生效（实测评论面板只有 560vp），评论面板显式给 90% 高。
+        height: this.sheetKind === 5 && this.wideSheet() ? '90%' : undefined,
         // 半模态材质必须组件级设置（应用级开关不覆盖 `bindSheet`，见 `Materials.ets`）。
         backgroundColor: sheetBackdrop().backgroundColor,
         systemMaterial: sheetBackdrop().material,

@@ -37,6 +37,8 @@ import { READER_SHEET_H, SHEET_WIDE_W, TOUCH_MIN, sheetBackdrop } from './Materi
 import { TITLE_BAR_H, navTitleBarStyle } from './NavStyle';
 import { setDiagContext } from '../service/CrashCollector';
 
+/** 阅读方向（下标即 `ReadingDirection`：0=LTR / 1=RTL / 2=纵向）。 */
+const DIRECTION_LABELS: string[] = ['从左到右', '从右到左', '纵向'];
 /** 双页模式（下标即 `ReaderSettings.dualPage`：0=自动 / 1=单页 / 2=双页）。 */
 const DUAL_PAGE_LABELS: string[] = ['自动', '单页', '双页'];
 /** 点击翻页区域（下标即 `ReaderSettings.tapZones`：0=关闭 / 1=三段）。 */
@@ -432,23 +434,12 @@ export struct ReaderPage {
   }
 
   /**
-   * 滑杆显示值：始终是「页号」域（双页也一样，拖到哪一页就跳到含它的那一屏）。
-   * 横向 RTL 时镜像成阅读进度，配合 `Slider.reverse` 让蓝条从右端往左长。
+   * 滑杆显示值：**始终是页号**（双页也一样，拖到哪一页就跳到含它的那一屏）。
+   * RTL 的方向由官方 `Slider.reverse` 负责（min 在右、蓝条从右往左长）；
+   * ⚠ 不要再把值镜像一次——`reverse` 已经把轴翻过来了，镜像两次等于拖拽方向反着走。
    */
   private sliderValue(): number {
-    const page: number = this.currentFirstPage();
-    if (this.readerConfig.readerDirection === ReadingDirection.RTL) {
-      return this.total - 1 - page;
-    }
-    return page;
-  }
-
-  /** 滑杆值（页域）→ 页号（RTL 反解）。 */
-  private fromSlider(raw: number): number {
-    if (this.readerConfig.readerDirection === ReadingDirection.RTL) {
-      return Math.max(0, this.total - 1 - raw);
-    }
-    return raw;
+    return this.currentFirstPage();
   }
 
   /** 页号 → 它所在那一屏的显示索引（RTL 时倒序）。 */
@@ -1698,18 +1689,19 @@ export struct ReaderPage {
       // 进度条**故意保持单向**（不用 `$$`/`!!`）：连续双向写会让 `Swiper` 在拖动过程中
       // 逐页动画+加载；这里只在 `End`/`Click` 时提交一次（官方对"松开才生效"的常规做法）。
       Stack({ alignContent: Alignment.TopStart }) {
-        Slider({
-          value: this.sliderValue(),
-          min: 0,
-          max: this.total - 1,
-          step: 1,
-          // RTL：官方 `reverse` 让水平滑杆从右往左（蓝条从右端开始），与阅读方向一致。
-          reverse: this.readerConfig.readerDirection === ReadingDirection.RTL
-        })
+        // RTL：整条滑杆镜像。`Slider.reverse` 只翻拖拽方向、蓝条仍从左端画起；`Slider` 自身的 `scale`
+        // 也不生效（实测轨道/滑块都不翻），必须由外层容器做镜像。
+        Stack() {
+          Slider({
+            value: this.sliderValue(),
+            min: 0,
+            max: this.total - 1,
+            step: 1
+          })
           .width('100%')
           .onChange((value: number, mode: SliderChangeMode) => {
-            // 滑杆值是镜像过的，先换回显示索引；纵向原样。
-            const v: number = this.fromSlider(Math.round(value));
+            // 滑杆值就是页号（RTL 的方向由 `reverse` 承担，不做数值镜像）。
+            const v: number = Math.round(value);
             if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) {
               // 拖动中只跟手 + 重建 5 格窗口（只用已缓存 cells），停稳 120ms 才取块。
               this.scrubPage = v;
@@ -1735,6 +1727,9 @@ export struct ReaderPage {
               }
             }
           })
+        }
+        .width('100%')
+        .scale({ x: this.readerConfig.readerDirection === ReadingDirection.RTL ? -1 : 1, y: 1 })
       }
       .width('100%')
       .clip(false)
@@ -1781,21 +1776,26 @@ export struct ReaderPage {
   @Builder
   settingsSheet() {
     Column({ space: 4 }) {
-      Text('方向')
-        .fontSize(12)
-        .fontColor($r('app.color.text_secondary'))
-        .width('100%')
-      CapsuleSegmentButtonV2({
-        items: new SegmentButtonV2Items(
-          [{ text: '从左到右' }, { text: '从右到左' }, { text: '纵向' }]),
-        selectedIndex: this.readerConfig.readerDirection === ReadingDirection.LTR ? 0 :
-          (this.readerConfig.readerDirection === ReadingDirection.RTL ? 1 : 2),
-        $selectedIndex: (index: number) => {
-          this.setDirection(index === 0 ? ReadingDirection.LTR :
-            (index === 1 ? ReadingDirection.RTL : ReadingDirection.VERTICAL));
-        }
-      })
+      // 与其他选项统一成「标题 + 右侧下拉」的形态（原来这里是三段胶囊，风格不一致）。
+      Row({ space: 8 }) {
+        Text('方向')
+          .fontSize(14)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+        Select([{ value: DIRECTION_LABELS[0] }, { value: DIRECTION_LABELS[1] },
+          { value: DIRECTION_LABELS[2] }])
+          .selected(this.readerConfig.readerDirection === ReadingDirection.LTR ? 0 :
+            (this.readerConfig.readerDirection === ReadingDirection.RTL ? 1 : 2))
+          .value(DIRECTION_LABELS[this.readerConfig.readerDirection === ReadingDirection.LTR ? 0 :
+            (this.readerConfig.readerDirection === ReadingDirection.RTL ? 1 : 2)])
+          .onSelect((index: number) => {
+            this.setDirection(index === 0 ? ReadingDirection.LTR :
+              (index === 1 ? ReadingDirection.RTL : ReadingDirection.VERTICAL));
+          })
+      }
       .width('100%')
+      .padding({ top: 8 })
+      .alignItems(VerticalAlign.Center)
       Row({ space: 8 }) {
         Text('双页模式')
           .fontSize(14)
