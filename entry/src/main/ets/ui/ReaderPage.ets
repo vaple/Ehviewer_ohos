@@ -1313,7 +1313,7 @@ export struct ReaderPage {
    * 没有材质（nova 14）时退回半透明底色 + 描边，与旧观感一致。
    */
   @Builder
-  readerCircleButton(icon: Resource, label: string, action: () => void) {
+  readerCircleButton(icon: Resource, label: string, action: () => void, menu?: CustomBuilder) {
     Button({ type: ButtonType.Circle, stateEffect: true }) {
       SymbolGlyph(icon)
         .fontSize(20)
@@ -1328,6 +1328,8 @@ export struct ReaderPage {
     .systemMaterial(this.buttonMaterial())
     .accessibilityText(label)
     .onClick(action)
+    // 只额外传菜单时才有下拉；普通按钮传 undefined，空数组等于不挂菜单。
+    .bindMenu(menu ?? [])
   }
 
   /**
@@ -1360,20 +1362,7 @@ export struct ReaderPage {
         $r('sys.symbol.arrow_down_to_line'), '保存本页', () => {
           this.saveCurrentPage();
         })
-      Button({ type: ButtonType.Circle, stateEffect: true }) {
-        SymbolGlyph($r('sys.symbol.share'))
-          .fontSize(20)
-          .fontColor([$r('app.color.text_primary')])
-      }
-      .width(40)
-      .height(40)
-      .backgroundColor(this.hasButtonMaterial() ? Color.Transparent : $r('app.color.reader_btn_bg'))
-      .border(this.hasButtonMaterial()
-        ? { width: 0 }
-        : { width: 1, color: $r('app.color.reader_btn_ring') })
-      .systemMaterial(this.buttonMaterial())
-      .accessibilityText('分享')
-      .bindMenu(this.shareMenu)
+      this.readerCircleButton($r('sys.symbol.share'), '分享', () => {}, this.shareMenu)
     }
     .width('100%')
     .height(TITLE_BAR_H)
