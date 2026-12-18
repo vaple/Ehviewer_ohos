@@ -4,8 +4,13 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { ImageStore } from './ImageStore';
 import { EhClient } from '../network/EhClient';
 
-/** 裁剪缓存上限（单格约 200×300×4B；跨画廊切换时整清）。 */
-const MAX_CROPS: number = 48;
+/**
+ * 裁剪缓存上限（单格约 200×300×4B；跨画廊切换时整清）。
+ *
+ * 宽屏上网格最多 8 列 × 约 5 行 ≈ 40 格同时可见，48 会正好卡在临界点反复逐出——
+ * 一次逐出 = 下次可见时把整张精灵图重新解码 + 裁剪（比留着的内存贵得多）。96 ≈ 11–22MB。
+ */
+const MAX_CROPS: number = 96;
 
 /** 缓存项（共享所有权：引用计数归零且超限才逐出释放）。 */
 interface CropEntry {

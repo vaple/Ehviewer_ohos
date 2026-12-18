@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { AppStorageV2, PersistenceV2, promptAction, ChipV2, ChipV2Label, ChipV2Options, ChipV2Size, LengthMetrics, SymbolGlyphModifier } from '@kit.ArkUI';
+import { AppStorageV2, PersistenceV2, promptAction, ChipV2, ChipV2Label, ChipV2Options, ChipV2Size, LengthMetrics, SymbolGlyphModifier, window } from '@kit.ArkUI';
 import { EhSite, EhUrl } from '../network/EhUrl';
 import { CookieStore } from '../network/CookieStore';
 import { RcpHttpClient } from '../network/RcpHttpClient';
@@ -14,7 +14,9 @@ import { SiteSettings, siteSettings } from '../state/SiteSettings';
 import { DisplaySettings, displaySettings } from '../state/DisplaySettings';
 import { WindowState } from '../state/WindowState';
 import { HdsNavDestination, HideMode, HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
-import { GalleryRow, GalleryRowItem, loadMissingThumbs, pushGalleryDetail } from './GalleryRow';
+import { GalleryRowItem, loadMissingThumbs, pushGalleryDetail } from './GalleryRow';
+import { GalleryRowGrid } from './GalleryRowGrid';
+import { groupRows, lastItemIndexOfRow, listColumns } from '../common/ListColumns';
 import { GalleryRowSkeleton, SKELETON_ROW_INDICES } from './GalleryRowSkeleton';
 import { fCatsMask, excludedFromSelected, encodeAdvance, ALL_CATS, languageQueryOf, exclusionQueryOf, SearchFilters } from '../search/SearchQuery';
 import { shouldSuggest, trailingToken, TagToken } from '../search/TagInput';
@@ -25,7 +27,7 @@ import { TagSuggestionPanel } from './TagSuggestionPanel';
 import { FilterDao } from '../db/dao/FilterDao';
 import { DbHelper } from '../db/DbHelper';
 import { Filter } from '../model/Filter';
-import { PagedDataSource, PREFETCH_TAIL, shouldFetchMore } from '../common/PagedList';
+import { PREFETCH_TAIL, shouldFetchMore } from '../common/PagedList';
 import { QuickSearchDao } from '../db/dao/QuickSearchDao';
 import { QuickSearch, SEARCH_HISTORY, SEARCH_SAVED } from '../model/QuickSearch';
 import { hasSavedKeyword, historyIdsToPrune, quickSearchToParam, sameSearch } from '../search/QuickSearchQuery';
@@ -76,6 +78,8 @@ export struct SearchPage {
   private displayConfig: DisplaySettings = displaySettings();
   /** 系统安全区（内容顶部避让 = safeTop + 标题栏 + 功能区）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
+  /** 窗口尺寸（官方 `@Env`，vp：窗口拖动/折叠/分屏自动刷新；列表列数由它算）。 */
+  @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
   /** 语言 chip 单选（`language:xxx` 站点原文；空 = 不过滤）。 */
   @Local selectedLang: string = '';
   /** 启用的屏蔽规则（搜索 `-` chips 用；`load` 内刷新）。 */
@@ -100,6 +104,13 @@ export struct SearchPage {
   /** 当前下拉距离（vp，来自 `Refresh.onOffsetChange`），只用于刷新圈的淡入。 */
   @Local pullOffset: number = 0;
   @Local message: string = '';
+  /** 卡片列数（sm 1 / md 2 / lg+ 3）与按列切好的行。 */
+  @Computed get columns(): number {
+    return listColumns(this.windowSize.width - PAGE_PADDING * 2);
+  }
+  @Computed get rows(): GalleryRowItem[][] {
+    return groupRows(this.items, this.columns);
+  }
   /** 点亮的分类位（正选语义，默认 10 位全亮；切换后重置 `page=0` 重搜）。数组只整体替换，保证 `@Local` 刷新。 */
   @Local selectedBits: number[] = ALL_CATS.slice();
   /** 搜索范围（`SCOPES` 的 key 子集；空 = 不限范围）。 */
@@ -135,11 +146,6 @@ export struct SearchPage {
   private feed: GalleryListFeed = new GalleryListFeed(async (url: string): Promise<GalleryListPage> => {
     return this.fetchPage(url);
   });
-  /** 懒加载数据源（只负责 items + hasMore；预取由页面在滚动到底时显式触发）。 */
-  private dataSource: PagedDataSource<GalleryRowItem> =
-    new PagedDataSource<GalleryRowItem>(() => {
-      return this.isLoading;
-    });
 
   private async fetchPage(url: string): Promise<GalleryListPage> {
     const cookies: CookieStore = new CookieStore();
@@ -660,7 +666,6 @@ export struct SearchPage {
     this.chipsHeight = 0;
     this.items = [];
     this.message = '';
-    this.dataSource.setItems(this.items, false);
     this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseInOut }, () => {
       this.filtersExpanded = true;
       this.listScroller.scrollToIndex(0);
@@ -744,7 +749,6 @@ export struct SearchPage {
       await this.feed.load(this.buildUrl(site), refresh);
       this.items = this.feed.items;
       this.message = this.items.length === 0 ? '没有找到相关画廊' : '';
-      this.dataSource.setItems(this.items, this.feed.hasMore);
       loadMissingThumbs(this.context(), client, site, this.items).catch((_e: object) => {
         // 缩略图补齐失败不影响列表
       });
@@ -1084,15 +1088,21 @@ export struct SearchPage {
                 })
                 .key((i: number) => `sk-${i}`)
             }
-            LazyForEach(this.dataSource, (item: GalleryRowItem) => {
-              ListItem() {
-                GalleryRow({ item: item })
-                  .onClick(() => {
-                    pushGalleryDetail(this.getUIContext(), this.pageStack, item);
+            Repeat(this.rows)
+              .virtualScroll({ reusable: false })
+              .each((ri: RepeatItem<GalleryRowItem[]>) => {
+                ListItem() {
+                  GalleryRowGrid({
+                    row: ri.item,
+                    columns: this.columns,
+                    onPick: (item: GalleryRowItem) => {
+                      pushGalleryDetail(this.getUIContext(), this.pageStack, item);
+                    }
                   })
-              }
-              .padding({ left: PAGE_PADDING, right: PAGE_PADDING, bottom: CARD_GAP })
-            }, (item: GalleryRowItem) => `${item.gid}`)
+                }
+                .padding({ left: PAGE_PADDING, right: PAGE_PADDING, bottom: CARD_GAP })
+              })
+              .key((row: GalleryRowItem[]) => row.length > 0 ? `${row[0].gid}` : 'empty')
 
             if (this.message.length > 0) {
               ListItem() {
@@ -1112,8 +1122,10 @@ export struct SearchPage {
           .cachedCount(4)
           // 预取：滚到尾部窗口就问一次（`getData` 不再有副作用）。
           .onScrollIndex((_start: number, end: number) => {
+            // 多列时 `end` 是行号：换算成「这一行最后一个 item」的下标再判断预取。
+            const lastItem: number = lastItemIndexOfRow(end, this.columns, this.items.length);
             if (this.items.length > 0
-                  && shouldFetchMore(this.items.length, end + PREFETCH_TAIL, this.feed.hasMore, this.isLoading)) {
+                  && shouldFetchMore(this.items.length, lastItem + PREFETCH_TAIL, this.feed.hasMore, this.isLoading)) {
               this.load(false);
             }
           })

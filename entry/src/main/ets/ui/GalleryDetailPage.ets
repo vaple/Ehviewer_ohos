@@ -3,7 +3,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { systemShare } from '@kit.ShareKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import { image } from '@kit.ImageKit';
-import { PersistenceV2, promptAction, ChipV2, ChipV2Label, ChipV2Options, ChipV2Size, ColorMetrics, LengthMetrics, SymbolGlyphModifier, SubHeaderV2, SubHeaderV2Title } from '@kit.ArkUI';
+import { PersistenceV2, promptAction, ChipV2, ChipV2Label, ChipV2Options, ChipV2Size, ColorMetrics, LengthMetrics, SymbolGlyphModifier, SubHeaderV2, SubHeaderV2Title, uiObserver } from '@kit.ArkUI';
 import { EhSite, EhUrl } from '../network/EhUrl';
 import { CookieStore } from '../network/CookieStore';
 import { RcpHttpClient } from '../network/RcpHttpClient';
@@ -28,6 +28,7 @@ import { DbHelper } from '../db/DbHelper';
 import { FavCatSheet, FavCatOption } from './FavCatSheet';
 import { PreviewGridCell } from './PreviewGridCell';
 import { PreviewGridSource, PreviewRow } from './PreviewGridSource';
+import { itemIndexOfPage, previewColumns } from '../common/PreviewGrid';
 import { PreviewSpriteCache } from '../service/PreviewSpriteCache';
 import { PreviewChunk, PreviewChunkStore } from '../service/PreviewChunkStore';
 import { SiteSettings, siteSettings } from '../state/SiteSettings';
@@ -50,19 +51,16 @@ import { DownloadItem, DownloadQuality, DownloadState } from '../model/DownloadR
 import { DownloadDao } from '../db/dao/DownloadDao';
 import { QuotaLine } from './QuotaLine';
 import { PreviewCell } from '../model/PreviewCell';
-import { chunkOfPage, rowOfPage } from '../common/JumpStrip';
+import { chunkOfPage } from '../common/JumpStrip';
 import { JumpSheet } from './JumpSheet';
 import { NsLabel, TagChip } from './TagChip';
 import { TagDb } from '../tagdb/TagDb';
 
-/** 预览网格列数（设计规范值：三列等宽，列/行间距 8vp）。 */
-const GRID_COLUMNS: number = 3;
+/** 预览格列/行间距（设计规范值 8vp）。 */
 const GRID_GAP: number = 8;
-/** 行内单格宽度：三列均分，扣掉两个列间距（`calc` 跟容器走，不按机型写死）。 */
-const GRID_CELL_WIDTH: string = `calc((100% - ${(GRID_COLUMNS - 1) * GRID_GAP}vp) / ${GRID_COLUMNS})`;
 /** 站点 `#gdt` 典型格子 200×137；详情首块没给几何时用它占位（宽/高）。 */
 const DEFAULT_PREVIEW_ASPECT: number = 200 / 137;
-/** 预取提前量（页）：可视窗尾部再往后取这么多页（= 一个站点块），跨块时不会空窗（一行 3 页）。 */
+/** 预取提前量（页）：可视窗尾部再往后取这么多页（= 一个站点块），跨块时不会空窗。 */
 const PREFETCH_PAGES: number = 20;
 /** 停稳后的静默窗（ms）：final 的 index 回调可能还在路上，安静下来再取块（与跳页条带同口径）。 */
 const PREVIEW_SETTLE_MS: number = 120;
@@ -87,6 +85,11 @@ export struct GalleryDetailPage {
   private displayConfig: DisplaySettings = displaySettings();
   /** 系统安全区（详情内容顶部避让 = safeTop + 标题栏高）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
+  /**
+   * 窗口横向断点：官方 `@Env`（API 22+），窗口拖动 / 折叠态 / 分屏变化时自动刷新，
+   * 不需要自己监听 `windowSizeChange`。预览格列数只由它决定（`List.lanes` 再按容器宽度精算）。
+   */
+  @Env(SystemProperties.BREAK_POINT) windowBreakpoint: uiObserver.WindowSizeLayoutBreakpointInfo;
   @Local gid: number = 0;
   private token: string = '';
   @Local title: string = '';
@@ -102,18 +105,23 @@ export struct GalleryDetailPage {
   @Local thumbUrl: string = '';
   @Local thumb: string = '';
   /**
-   * 预览网格（行 = 3 页）：总行数由 `pages` 决定，未取到的页先占位。
-   * 为什么是独立数据源 + `List`：网格必须是列表里的普通行，**不能**再嵌一个同向可滚动组件
-   * （`Grid` 会吃掉手势 → 页面停在首块 20 张，见 `ui/AGENTS.md` #69）。
+   * 预览网格（行 = N 格，N 由容器宽度算）：总行数由 `pages` 与列数决定，未取到的页先占位。
+   * 为什么是独立数据源 + `List`：网格必须是列表自己的行，**不能**再嵌一个同向可滚动组件
+   * （`Grid` 会吃掉手势 → 页面停在首块 20 张，见 `ui/AGENTS.md` #69）；
+   * 也不能用 `List.lanes`——头部/尾项会被当成格子排进同一行（见 `common/PreviewGrid`）。
    */
-  private gridSource: PreviewGridSource = new PreviewGridSource(GRID_COLUMNS);
+  private gridSource: PreviewGridSource = new PreviewGridSource();
   /** 预览网格总页数：`pages` 与首块自带的最大页码取大（`Length` 解析失败时首块仍能显示）。 */
   private previewPages: number = 0;
   /** 占位宽高比（取自首块首格；骨架与未取到的格子共用，避免数据到达时行高跳动）。 */
   private placeholderAspect: number = DEFAULT_PREVIEW_ASPECT;
-  /** 最近一次上报的可视行（取块与停稳兜底都用它）。 */
+  /** 最近一次上报的可视行范围（取块与停稳兜底都用它；`-1` = 还没滚动过）。 */
   private visibleRowStart: number = -1;
   private visibleRowEnd: number = -1;
+  /** 当前列数（随容器宽度/断点变化；`@Local` 因为要驱动重排与取块）。 */
+  @Local previewColumns: number = 3;
+  /** 列表内容区宽度（vp，`onAreaChange` 读；列数由它算，不按机型写死）。 */
+  private listContentW: number = 0;
   /** 停稳取块的定时器（`-1` = 没有待触发的）。 */
   private settleTimer: number = -1;
   private spriteCache: PreviewSpriteCache = new PreviewSpriteCache();
@@ -152,6 +160,10 @@ export struct GalleryDetailPage {
   private lastScrollY: number = 0;
   /** 跳页跟随期间抑制动作条收放：程序化下滑不是用户滚动，不能把底栏收掉。 */
   private suppressBar: boolean = false;
+  /** 跳页的校正定时器（目标行在首跳前还没建出来，见 `onJumpPage`）。 */
+  private jumpFixTimer: number = -1;
+  /** 正在等「目标页所在块」落地后再精确对齐（`-1` = 没有待对齐的跳页）。 */
+  private jumpAlignPage: number = -1;
   private progress: ReadingProgressStore = PersistenceV2.globalConnect({
     type: ReadingProgressStore,
     key: 'ReadingProgressStore',
@@ -416,7 +428,7 @@ export struct GalleryDetailPage {
   }
 
   /**
-   * 预览网格初装：按总页数铺满占位行，再把详情自带的首块（20 页）写进去。
+   * 预览网格初装：按总页数铺满占位格，再把详情自带的首块（20 页）写进去。
    * 其余块由 `onScrollIndex` 的可视窗驱动、停稳后再补一次（重试/补漏）。
    */
   private setPreviews(items: PreviewItem[]): void {
@@ -440,18 +452,18 @@ export struct GalleryDetailPage {
         lastPage = items[i].page;
       }
     }
-    // 行数按「站点页数」与「首块自带的最大页码」的较大者：`Length:` 解析不出来时预览也不该整块空白。
+    // 页数按「站点页数」与「首块自带的最大页码」的较大者：`Length:` 解析不出来时预览也不该整块空白。
     this.previewPages = Math.max(this.pages, lastPage + 1);
     this.placeholderAspect = cells.length > 0 && cells[0].h > 0
       ? cells[0].w / cells[0].h : DEFAULT_PREVIEW_ASPECT;
-    this.gridSource.reset(this.previewPages);
+    this.gridSource.reset(this.previewPages, this.previewColumns);
     this.gridSource.apply(cells);
     // 详情自带的预览就是第 0 块：先塞进共享块缓存，跳页条带默认从第 1 页打开时不再重下一遍。
     PreviewChunkStore.instance.reset(this.gid);
     PreviewChunkStore.instance.seed(this.gid, 0, items);
     this.spriteClient = undefined;
     this.spriteCache.clear();
-    // 首屏不先给一片灰：详情一回来就按当前可视行取一次（此时通常只命中首块）。
+    // 首屏不先给一片灰：详情一回来就按当前可视页取一次（此时通常只命中首块）。
     this.scheduleSettle();
   }
 
@@ -517,22 +529,22 @@ export struct GalleryDetailPage {
 
   /**
    * 取这些预览行覆盖的块（尾部再往后多取 `PREFETCH_PAGES` 页 ≈ 一个站点块，跨块不空窗）。
-   * 行→块用 `chunkOfPage`；同块由 `PreviewChunkStore` 单飞去重。
+   * 行→页用当前列数；页→块用 `chunkOfPage`；同块由 `PreviewChunkStore` 单飞去重。
    * 调用点：`onScrollIndex`（可视窗一变就取，可见优先）与停稳兜底（重试/补漏）。
    */
   private requestRows(firstRow: number, lastRow: number): void {
-    if (this.data === null || this.previewPages <= 0) {
+    if (this.data === null || this.previewPages <= 0 || this.gridSource.totalCount() <= 0) {
       return;
     }
+    const cols: number = this.gridSource.columns;
     const rows: number = this.gridSource.totalCount();
-    if (rows <= 0) {
-      return;
-    }
-    const columns: number = this.gridSource.columns;
     const from: number = Math.max(0, Math.min(firstRow, lastRow));
     const to: number = Math.min(rows - 1, Math.max(firstRow, lastRow));
-    const firstPage: number = from * columns;
-    const lastPage: number = Math.min((to + 1) * columns - 1 + PREFETCH_PAGES, this.previewPages - 1);
+    if (from > to) {
+      return;
+    }
+    const firstPage: number = from * cols;
+    const lastPage: number = Math.min((to + 1) * cols - 1 + PREFETCH_PAGES, this.previewPages - 1);
     for (let chunk = chunkOfPage(firstPage); chunk <= chunkOfPage(lastPage); chunk++) {
       this.ensureChunk(chunk);
     }
@@ -554,6 +566,15 @@ export struct GalleryDetailPage {
       .then((chunkData: PreviewChunk) => {
         if (this.gid === gid) {
           this.gridSource.apply(chunkData.cells);
+          // 跳页目标的块刚落地：这一块的格子高度刚变，重新对齐一次（用户已滚动则 `jumpAlignPage` 已清）。
+          if (this.jumpAlignPage >= 0 && chunkOfPage(this.jumpAlignPage) === chunk) {
+            const page: number = this.jumpAlignPage;
+            setTimeout(() => {
+              if (this.jumpAlignPage === page) {
+                this.alignToPage(page);
+              }
+            }, 0);
+          }
         }
       })
       .catch((e: object) => {
@@ -633,26 +654,60 @@ export struct GalleryDetailPage {
     }
   }
 
+  /** 取消跳页校正（离开页面 / 又跳一次 / 用户开始滚动时）。 */
+  private cancelJumpFix(): void {
+    if (this.jumpFixTimer >= 0) {
+      clearTimeout(this.jumpFixTimer);
+      this.jumpFixTimer = -1;
+    }
+    this.jumpAlignPage = -1;
+  }
+
+  /** 把某页所在行对齐到视口中间（无动画；列数用当前值）。 */
+  private alignToPage(page: number): void {
+    if (this.data === null || this.gridSource.totalCount() <= 0) {
+      return;
+    }
+    const cols: number = this.gridSource.columns;
+    const lastPage: number = this.gridSource.totalCount() * cols - 1;
+    const item: number = itemIndexOfPage(Math.max(0, Math.min(page, lastPage)), cols);
+    this.scroller.scrollToIndex(item, false, ScrollAlign.CENTER);
+  }
+
   /**
-   * 跳页条带停稳后的跟随：只滚一次，不参与拖动中的过程。
-   * 行号 = 页号 / 列数；列表第 0 项是头部，所以 +1。
-   * 往前退一行再按 START 定位：目标行会落在标题栏下方一行，避免贴视口顶被标题栏盖住
-   * （实测行高 250–550px，都大于标题栏露出的遮挡高度）。
+   * 跳页跟随：**滚动 + 校正**，目标页最终落在视口中间。
+   *
+   * 一页一项 → 目标项 = 页号所在行 + 1（第 0 项是头部）；CENTER 对齐既不依赖列数、也不会被标题栏遮住。
+   *
+   * 为什么要校正这么多次：目标行在跳之前还没被 `LazyForEach` 建出来时，`List` 只能按**平均行高**估算位置；
+   * 而预览格是 200×137 / 200×292 两种比例混排，估算落点会差好几行（真机实测 1969vp 宽 9 列时偏 3 行）。
+   * 更麻烦的是**上方行的图片陆续落地会改高度**，把已经对齐好的目标又推歪。所以：
+   * - 立刻跳一次（让目标行进入构建范围）；
+   * - 200ms 后再跳一次（目标行已建出来，按真实行高对齐）；
+   * - 目标页所在块落地（`ensureChunk` 的 then）后再对一次；另加 800ms 兜底；
+   * - 用户一动手指（`onScrollStart`）就全部取消，不能和手势抢位置。
    */
   private onJumpPage(page: number): void {
     if (this.data === null || this.gridSource.totalCount() <= 0) {
       return;
     }
-    const row: number = rowOfPage(page, this.gridSource.columns);
-    const lastRow: number = this.gridSource.totalCount() - 1;
-    const item: number = Math.max(0, Math.min(row, lastRow)) + 1;
     this.suppressBar = true;
-    this.scroller.scrollToIndex(Math.max(1, item - 1), false, ScrollAlign.START);
+    this.cancelJumpFix();
+    this.jumpAlignPage = page;
+    this.alignToPage(page);
+    this.jumpFixTimer = setTimeout(() => {
+      this.jumpFixTimer = -1;
+      this.alignToPage(page);
+    }, 200);
     setTimeout(() => {
+      if (this.jumpAlignPage === page) {
+        this.alignToPage(page);
+        this.jumpAlignPage = -1;
+      }
       this.suppressBar = false;
       // 同步基准：否则下一次 `onDidScroll` 会拿「跳页前的偏移」算出一个巨大的 dy。
       this.lastScrollY = this.scroller.currentOffset().yOffset;
-    }, 50);
+    }, 800);
   }
 
   /**
@@ -1005,17 +1060,21 @@ export struct GalleryDetailPage {
     .borderRadius(CARD_RADIUS)
   }
 
-  /** 骨架预览格：与真图同列宽、同占位比例（行高一致，详情回来时不跳位）。 */
+  /** 骨架预览格：与真图同占位比例（行高一致，详情回来时不跳位）；宽度由行内 `layoutWeight(1)` 均分。 */
   @Builder
   skeletonPreviewCell() {
     Column() {
       SkeletonBlock({ h: '100%', corner: THUMB_RADIUS })
     }
-    .width(GRID_CELL_WIDTH)
+    .layoutWeight(1)
     .aspectRatio(this.placeholderAspect)
   }
 
-  /** 骨架预览行（官方流光占位，不是内容遮罩）。 */
+  /**
+   * 骨架预览行（官方流光占位，不是内容遮罩）。
+   * 只做「内容未到」的占位：真实网格的列数由 `List.lanes` 决定，这里固定 3 格即可
+   * （详情一回来就换成真格子，与真列数不一致只存在一瞬）。
+   */
   @Builder
   skeletonPreviewRow() {
     Row({ space: GRID_GAP }) {
@@ -1061,7 +1120,7 @@ export struct GalleryDetailPage {
   }
 
   /**
-   * 一行预览（3 格等宽）。格子自己从「页码占位」切成真图；取块由 `onScrollIndex` 的可视窗驱动。
+   * 一行预览（`previewColumns` 格等宽）。格子自己从「页码占位」切成真图；取块由 `onScrollIndex` 的可视行驱动。
    * 行数固定（`gridSource`），所以滚动范围稳定，未取到的页只是灰格，不会把列表越滚越长。
    */
   @Builder
@@ -1073,10 +1132,10 @@ export struct GalleryDetailPage {
             PreviewGridCell({
               cell: ri.item,
               aspect: this.placeholderAspect,
-              spriteOf: (cell: PreviewCell) => this.spriteFor(cell, this.gid)
+              spriteOf: (c: PreviewCell) => this.spriteFor(c, this.gid)
             })
           }
-          .width(GRID_CELL_WIDTH)
+          .layoutWeight(1)
           .onClick(() => {
             this.openReader(ri.item.page);
           })
@@ -1085,7 +1144,48 @@ export struct GalleryDetailPage {
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
-    .padding({ left: PAGE_PADDING, right: PAGE_PADDING })
+  }
+
+  /**
+   * 列数跟随容器宽度：窗口拖动 / 折叠态 / 分屏变化时重排行（`@Env` 断点只决定「最小格宽」档位）。
+   * 换列数会让行索引失真，所以重建后把原来第一行对应的页滚回可视区，用户不会「跳回顶部」。
+   */
+  private syncColumns(contentW: number): void {
+    this.listContentW = contentW;
+    const compact: boolean = this.windowBreakpoint.widthBreakpoint === WidthBreakpoint.WIDTH_XS
+      || this.windowBreakpoint.widthBreakpoint === WidthBreakpoint.WIDTH_SM;
+    const cols: number = previewColumns(contentW, compact);
+    // 详情还没回来时也要记下列数：`onAreaChange` 在页面首次布局只来一次，
+    // 若这里早退，等 `setPreviews` 建网格时就只能落回默认 3 列（宽屏上表现为「平板仍是 3 列」）。
+    this.previewColumns = cols;
+    if (this.previewPages <= 0) {
+      return;
+    }
+    if (cols === this.gridSource.columns) {
+      return;
+    }
+    const keepPage: number = this.visibleRowStart >= 0 ? this.visibleRowStart * this.gridSource.columns : 0;
+    this.previewColumns = cols;
+    this.gridSource.reset(this.previewPages, cols);
+    this.reapplyCachedChunks();
+    // 重建后行号全变：滚回「原来第一行那一页」所在的新行（无动画，避免拖动窗口时晃）。
+    const lastPage: number = this.previewPages - 1;
+    const item: number = itemIndexOfPage(Math.max(0, Math.min(keepPage, lastPage)), cols);
+    this.scroller.scrollToIndex(item, false, ScrollAlign.START);
+    this.visibleRowStart = -1;
+    this.visibleRowEnd = -1;
+  }
+
+  /** 换列数后立刻把内存里已有的块重新贴回新行（`ensure` 命中缓存、不发请求）。 */
+  private reapplyCachedChunks(): void {
+    const gid: number = this.gid;
+    const chunks: number = Math.ceil(this.previewPages / 20);
+    for (let chunk = 0; chunk < chunks; chunk++) {
+      const peeked: PreviewChunk | undefined = PreviewChunkStore.instance.peek(gid, chunk);
+      if (peeked !== undefined && this.gid === gid) {
+        this.gridSource.apply(peeked.cells);
+      }
+    }
   }
 
   /** 重试：清错误 → 重新拉详情（`data` 仍为空则回到骨架态）。 */
@@ -1323,7 +1423,7 @@ export struct GalleryDetailPage {
           }
         }
         .width('100%')
-        .padding({ left: PAGE_PADDING, right: PAGE_PADDING, top: PAGE_PADDING })
+        .padding({ top: PAGE_PADDING })
         }
         LazyForEach(this.gridSource, (row: PreviewRow) => {
           ListItem() {
@@ -1336,27 +1436,34 @@ export struct GalleryDetailPage {
         ListItem() {
           Column()
             .width('100%')
-            .padding({
-              left: PAGE_PADDING,
-              right: PAGE_PADDING,
-              bottom: PAGE_PADDING + ACTION_BAR_H + ACTION_BAR_MARGIN + this.windowState.safeBottom
-            })
+            .padding({ bottom: PAGE_PADDING + ACTION_BAR_H + ACTION_BAR_MARGIN + this.windowState.safeBottom })
         }
       }
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.bg_primary'))
       .cachedCount(4)
+      // 左右留白放在 List 上（头部 / 尾项自己的左右 padding 相应去掉），
+      // 行内单元格按容器剩余宽度均分（`previewRow` 的 layoutWeight）。
+      .padding({ left: PAGE_PADDING, right: PAGE_PADDING })
+      // 列数跟着列表**内容区**宽度走（不是窗口宽度：系统分栏/自由窗口下两者不同）。
+      .onAreaChange((_old: Area, now: Area) => {
+        const w: number = Number(now.width);
+        if (w > 0) {
+          this.syncColumns(w - PAGE_PADDING * 2);
+        }
+      })
       .onScrollIndex((start: number, end: number) => {
-        // List 第 0 项是头部、最后一项是尾项 → 预览行索引 = item 索引 - 1。
+        // List 第 0 项是头部、最后一项是尾项 → 预览行 = item 索引 - 1。
         // 可视窗一变就取（可见优先）：块按 20 页去重，所以一次长滑 = 每跨一块 1 条请求。
         this.visibleRowStart = start - 1;
         this.visibleRowEnd = end - 1;
         this.requestRows(this.visibleRowStart, this.visibleRowEnd + 1);
       })
       .onScrollStart(() => {
-        // 新手势开始：上一轮还没触发的停稳取块作废。
+        // 新手势开始：上一轮还没触发的停稳取块作废；跳页的第二段校正也让位给用户。
         this.cancelSettle();
+        this.cancelJumpFix();
       })
       .onScrollStop(() => {
         // 停稳兜底：按最终可视窗再补一次（也负责失败块重试）。

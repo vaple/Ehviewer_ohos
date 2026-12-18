@@ -1,17 +1,19 @@
 import { common } from '@kit.AbilityKit';
-import { AppStorageV2, PersistenceV2 } from '@kit.ArkUI';
+import { AppStorageV2, PersistenceV2, window } from '@kit.ArkUI';
 import { EhSite, EhUrl } from '../network/EhUrl';
 import { CookieStore } from '../network/CookieStore';
 import { RcpHttpClient } from '../network/RcpHttpClient';
 import { EhClient } from '../network/EhClient';
 import { Logger } from '../common/Logger';
 import { errorText } from '../common/ErrorText';
-import { GalleryRow, GalleryRowItem, loadMissingThumbs, pushGalleryDetail } from './GalleryRow';
+import { GalleryRowItem, loadMissingThumbs, pushGalleryDetail } from './GalleryRow';
+import { GalleryRowGrid } from './GalleryRowGrid';
+import { groupRows, lastItemIndexOfRow, listColumns } from '../common/ListColumns';
 import { GalleryRowSkeleton, SKELETON_ROW_INDICES } from './GalleryRowSkeleton';
 import { SiteSettings, siteSettings } from '../state/SiteSettings';
 import { DisplaySettings, displaySettings } from '../state/DisplaySettings';
 import { WindowState } from '../state/WindowState';
-import { PagedDataSource, PREFETCH_TAIL, shouldFetchMore } from '../common/PagedList';
+import { PREFETCH_TAIL, shouldFetchMore } from '../common/PagedList';
 import { GalleryListFeed } from './GalleryListFeed';
 import { GalleryListPage } from '../parser/GalleryListParser';
 import { PAGE_PADDING, CARD_GAP, TAB_BAR_CLEARANCE } from './Materials';
@@ -35,21 +37,25 @@ export struct TopListPage {
   @Local rankState: RankState = AppStorageV2.connect(RankState, () => new RankState())!;
   /** 系统安全区（顶部避让 = safeTop + 标题栏高 + 档位胶囊 52 + 8 呼吸）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
+  /** 窗口尺寸（官方 `@Env`，vp：窗口拖动/折叠/分屏自动刷新；列表列数由它算）。 */
+  @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
   @Local items: GalleryRowItem[] = [];
   @Local isRefreshing: boolean = false;
   /** 当前下拉距离（vp，来自 `Refresh.onOffsetChange`），只用于刷新圈的淡入。 */
   @Local pullOffset: number = 0;
   @Local message: string = '加载中…';
+  /** 卡片列数（sm 1 / md 2 / lg+ 3）与按列切好的行。 */
+  @Computed get columns(): number {
+    return listColumns(this.windowSize.width - PAGE_PADDING * 2);
+  }
+  @Computed get rows(): GalleryRowItem[][] {
+    return groupRows(this.items, this.columns);
+  }
   private isLoading: boolean = false;
   /** 分页状态唯一持有者（items / 下一页游标 / 已访问 URL）。 */
   private feed: GalleryListFeed = new GalleryListFeed(async (url: string): Promise<GalleryListPage> => {
     return this.fetchPage(url);
   });
-  /** 懒加载数据源（只负责 items + hasMore；预取由页面在滚动到底时显式触发）。 */
-  private dataSource: PagedDataSource<GalleryRowItem> =
-    new PagedDataSource<GalleryRowItem>(() => {
-      return this.isLoading;
-    });
 
   private context(): common.Context {
     return this.getUIContext().getHostContext() as common.Context;
@@ -82,7 +88,6 @@ export struct TopListPage {
       await this.feed.load(EhUrl.toplist(this.rankState.range, 0), refresh);
       this.items = this.feed.items;
       this.message = this.items.length === 0 ? '该榜单暂无内容' : '';
-      this.dataSource.setItems(this.items, this.feed.hasMore);
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
       loadMissingThumbs(this.context(), client, site, this.items).catch((_e: object) => {
         // 缩略图补齐失败不影响列表
@@ -134,15 +139,21 @@ export struct TopListPage {
                 .padding({ top: 96 })
               }
             }
-            LazyForEach(this.dataSource, (item: GalleryRowItem) => {
-              ListItem() {
-                GalleryRow({ item: item })
-                  .onClick(() => {
-                    pushGalleryDetail(this.getUIContext(), this.pageStack, item);
+            Repeat(this.rows)
+              .virtualScroll({ reusable: false })
+              .each((ri: RepeatItem<GalleryRowItem[]>) => {
+                ListItem() {
+                  GalleryRowGrid({
+                    row: ri.item,
+                    columns: this.columns,
+                    onPick: (item: GalleryRowItem) => {
+                      pushGalleryDetail(this.getUIContext(), this.pageStack, item);
+                    }
                   })
-              }
-              .padding({ left: PAGE_PADDING, right: PAGE_PADDING, bottom: CARD_GAP })
-            }, (item: GalleryRowItem) => `${item.gid}`)
+                }
+                .padding({ left: PAGE_PADDING, right: PAGE_PADDING, bottom: CARD_GAP })
+              })
+              .key((row: GalleryRowItem[]) => row.length > 0 ? `${row[0].gid}` : 'empty')
             // 底部给悬浮 tab 胶囊留位（运行时安全区 + 胶囊高度）。
             ListItem() {
               Column().height(this.windowState.safeBottom + TAB_BAR_CLEARANCE)
@@ -153,8 +164,10 @@ export struct TopListPage {
           .cachedCount(4)
           // 预取：滚到尾部窗口就问一次（`getData` 不再有副作用）。
           .onScrollIndex((_start: number, end: number) => {
+            // 多列时 `end` 是行号：换算成「这一行最后一个 item」的下标再判断预取。
+            const lastItem: number = lastItemIndexOfRow(end, this.columns, this.items.length);
             if (this.items.length > 0
-                  && shouldFetchMore(this.items.length, end + PREFETCH_TAIL, this.feed.hasMore, this.isLoading)) {
+                  && shouldFetchMore(this.items.length, lastItem + PREFETCH_TAIL, this.feed.hasMore, this.isLoading)) {
               this.load(false);
             }
           })

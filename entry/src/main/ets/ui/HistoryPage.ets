@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { AppStorageV2, PersistenceV2, SymbolGlyphModifier, promptAction } from '@kit.ArkUI';
+import { AppStorageV2, PersistenceV2, SymbolGlyphModifier, promptAction, window } from '@kit.ArkUI';
 import { EhSite } from '../network/EhUrl';
 import { CookieStore } from '../network/CookieStore';
 import { RcpHttpClient } from '../network/RcpHttpClient';
@@ -11,7 +11,9 @@ import { HistoryDao } from '../db/dao/HistoryDao';
 import { SiteSettings, siteSettings } from '../state/SiteSettings';
 import { WindowState } from '../state/WindowState';
 import { HdsNavDestination } from '@kit.UIDesignKit';
-import { GalleryRow, GalleryRowItem, loadMissingThumbs, pushGalleryDetail } from './GalleryRow';
+import { GalleryRowItem, loadMissingThumbs, pushGalleryDetail } from './GalleryRow';
+import { GalleryRowGrid } from './GalleryRowGrid';
+import { groupRows, listColumns } from '../common/ListColumns';
 import { GalleryRowSkeleton, SKELETON_ROW_INDICES } from './GalleryRowSkeleton';
 import { CARD_GAP, PAGE_PADDING } from './Materials';
 import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
@@ -23,7 +25,16 @@ export struct HistoryPage {
   private siteConfig: SiteSettings = siteSettings();
   @Local items: GalleryRowItem[] = [];
   @Local message: string = '加载中…';
+  /** 卡片列数（sm 1 / md 2 / lg+ 3）与按列切好的行。 */
+  @Computed get columns(): number {
+    return listColumns(this.windowSize.width - PAGE_PADDING * 2);
+  }
+  @Computed get rows(): GalleryRowItem[][] {
+    return groupRows(this.items, this.columns);
+  }
   private pageStack: NavPathStack | undefined = undefined;
+  /** 窗口尺寸（官方 `@Env`，vp：窗口拖动/折叠/分屏自动刷新；列表列数由它算）。 */
+  @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
   /** 系统安全区（顶部避让 = safeTop + 标题栏高）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
   /** 历史列表滚动器（标题栏渐变模糊用）。 */
@@ -108,18 +119,21 @@ export struct HistoryPage {
               })
               .key((i: number) => `sk-${i}`)
           }
-          Repeat(this.items)
+          Repeat(this.rows)
             .virtualScroll({ reusable: false })
-            .each((ri: RepeatItem<GalleryRowItem>) => {
+            .each((ri: RepeatItem<GalleryRowItem[]>) => {
               ListItem() {
-                GalleryRow({ item: ri.item })
-                  .onClick(() => {
-                    pushGalleryDetail(this.getUIContext(), this.pageStack, ri.item);
-                  })
+                GalleryRowGrid({
+                  row: ri.item,
+                  columns: this.columns,
+                  onPick: (item: GalleryRowItem) => {
+                    pushGalleryDetail(this.getUIContext(), this.pageStack, item);
+                  }
+                })
               }
               .padding({ left: PAGE_PADDING, right: PAGE_PADDING, bottom: CARD_GAP })
             })
-            .key((item: GalleryRowItem) => `${item.gid}`)
+            .key((row: GalleryRowItem[]) => row.length > 0 ? `${row[0].gid}` : 'empty')
         }
         .width('100%')
         .layoutWeight(1)
