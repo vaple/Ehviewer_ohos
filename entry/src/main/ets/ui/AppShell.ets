@@ -416,6 +416,13 @@ export struct AppShell {
     return this.windowSize.width >= 840 && this.windowSize.height >= 500;
   }
 
+  /** 返回 tab 根：侧栏/底部页签都是从 tab 根出发的入口，切 tab 前要把 push 栈清空。 */
+  private popToRoot(): void {
+    if (this.pageStack.size() > 0) {
+      this.pageStack.clear();
+    }
+  }
+
   /** 侧边导航的一项（`@Builder` 参数是快照，选中态必须在这里读 `currentTab`）。 */
   @Builder
   railItem(index: number, icon: Resource, label: string) {
@@ -431,6 +438,9 @@ export struct AppShell {
     .height(64)
     .justifyContent(FlexAlign.Center)
     .onClick(() => {
+      // 侧栏常驻：详情/阅读这类 push 页在上面时，只切 tab 索引看不见变化（用户报「切 tab 不生效」）。
+      // 点任意 tab 都先回到 tab 根；点当前 tab 同样当作「回根」。
+      this.popToRoot();
       this.currentTab = index;
       this.tabsController.changeIndex(index);
     })
@@ -495,6 +505,8 @@ export struct AppShell {
         systemMaterialEffect: HDS_MATERIAL
       })
       .onChange((index: number) => {
+        // 手机底部页签：tab 栏在 push 页下不可见，正常不会触发；保留清栈是为了「返回后立刻切 tab」这类边界。
+        this.popToRoot();
         this.currentTab = index;
       })
     }
