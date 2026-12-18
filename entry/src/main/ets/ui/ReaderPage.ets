@@ -37,12 +37,22 @@ import { READER_SHEET_H, SHEET_WIDE_W, TOUCH_MIN, sheetBackdrop } from './Materi
 import { TITLE_BAR_H, navTitleBarStyle } from './NavStyle';
 import { setDiagContext } from '../service/CrashCollector';
 
+/** 双页模式（下标即 `ReaderSettings.dualPage`：0=自动 / 1=单页 / 2=双页）。 */
+const DUAL_PAGE_LABELS: string[] = ['自动', '单页', '双页'];
+/** 点击翻页区域（下标即 `ReaderSettings.tapZones`：0=关闭 / 1=三段）。 */
+const TAP_ZONE_LABELS: string[] = ['关闭', '三段'];
+/** 纵向图片最大宽度选项（下标 → 值 vp；0 = 不限）。 */
+const VERTICAL_WIDTH_VALUES: number[] = [0, 800, 1000, 1200];
+const VERTICAL_WIDTH_LABELS: string[] = ['不限', '800', '1000', '1200'];
+
 /** 单页图片地址：落盘后就地刷新该项（`@Trace`），不再整表 `slice()` 重组。 */
 @ObservedV2
 class ReaderImage {
   @Trace url: string = '';
   /** 取页失败（空位显示「重新加载」；重新加载开始时清掉）。 */
   @Trace failed: boolean = false;
+  /** 图片宽高比（w/h；0 = 还没量到）。双页要靠它把两页按高度撑满并紧贴。 */
+  @Trace aspect: number = 0;
 }
 
 /** 纵向阅读项。`@ReusableV2`：状态只来自 `@Param`，复用时由框架自动重置。 */
@@ -98,7 +108,8 @@ export struct ReaderPage {
   /** 取数代际（跳页/跳转即 +1；过期响应的 focus 写直接丢弃）。 */
   private generation: number = 0;
   private static PREVIEW_PER_CHUNK: number = 20;
-  /** 阅读器底栏内容的最大宽度（vp）：宽屏上进度条不要横跨整屏。 */
+  
+/** 阅读器底栏内容的最大宽度（vp）：宽屏上进度条不要横跨整屏。 */
   private static readonly BAR_MAX_W: number = 720;
 
   /** 点击手势移动阈值（vp）：超过即判为滑动，避免快滑被吞成单击（默认值是 2^31-1）。 */
@@ -181,8 +192,8 @@ export struct ReaderPage {
   private pinchBase: number = ZOOM_MIN;
   private panBaseX: number = 0;
   private panBaseY: number = 0;
-  private viewW: number = 0;
-  private viewH: number = 0;
+  @Local viewW: number = 0;
+  @Local viewH: number = 0;
   /** `ImageFit.Contain` 实际绘制的图片尺寸（vp，来自 `Image.onComplete` 的 `contentWidth/Height`）。 */
   private contentW: number = 0;
   private contentH: number = 0;
@@ -212,11 +223,12 @@ export struct ReaderPage {
   private anchorPage: number = 0;
   /** 纵向：把视口重新锚回 `anchorPage` 的剩余预算（图片加载完成时用）。 */
   private reanchorBudget: number = 40;
-  /** 横向 `Swiper` 的显示索引序列（`total` 变才重算）。 */
+  /** 横向 `Swiper` 的显示索引序列（一屏一项）。 */
   @Computed
   get pageIndices(): number[] {
     const list: number[] = [];
-    for (let i = 0; i < this.total; i++) {
+    const count: number = this.maxDisplayIndex() + 1;
+    for (let i = 0; i < count; i++) {
       list.push(i);
     }
     return list;
@@ -226,15 +238,27 @@ export struct ReaderPage {
     return this.getUIContext().getHostContext() as common.Context;
   }
 
-  /** 当前显示页（0 起）：横向按显示索引反解，纵向用滚动回报的顶部页。 */
-  private displayPage(): number {
-    if (this.total <= 0) {
-      return 0;
+  /** 底栏页码：双页显示「起–止 / 总数」，拖动胶片条时显示目标页。 */
+  private pageLabelText(): string {
+    if (this.scrubPage >= 0) {
+      return `${this.scrubTarget() + 1} / ${this.total}`;
     }
-    if (this.readerConfig.readerDirection === ReadingDirection.VERTICAL) {
-      return this.currentPage;
+    const pages: number[] = this.pagesOfSpread(this.index);
+    if (pages.length > 1) {
+      return `${pages[0] + 1}–${pages[pages.length - 1] + 1} / ${this.total}`;
     }
-    return toPage(this.index, this.total, this.readerConfig.readerDirection);
+    return `${pages[0] + 1} / ${this.total}`;
+  }
+
+  /** 切双页模式：索引按「屏」收敛（单页 ↔ 双页切换时页号会越界）。 */
+  private setDualPage(mode: number): void {
+    this.readerConfig.dualPage = mode;
+    const max: number = this.maxDisplayIndex();
+    const v: number = Math.min(this.index, max);
+    if (v !== this.index) {
+      this.index = v;
+      this.controller.changeIndex(v);
+    }
   }
 
   /** 沉浸切换的待触发定时器（单击延迟一拍，给双击让路；0 = 无待触发）。 */
@@ -330,6 +354,110 @@ export struct ReaderPage {
       this.turnPage(forward);
     }
     return true;
+  }
+
+  /**
+   * 双页模式：横向（LTR/RTL）且（设置为开 / 设置为自动且窗口 ≥1000vp）。纵向条漫没有「对页」，恒单页。
+   */
+  @Computed get dualPages(): boolean {
+    if (this.total <= 1 || this.readerConfig.readerDirection === ReadingDirection.VERTICAL) {
+      return false;
+    }
+    if (this.readerConfig.dualPage === 1) {
+      return false;
+    }
+    return this.readerConfig.dualPage === 2 || this.windowSize.width >= 1000;
+  }
+
+  /** 一屏能放几页（双页 2，其余 1）。 */
+  private pagesPerSpread(): number {
+    return this.dualPages ? 2 : 1;
+  }
+
+  /** 滑杆可停的显示索引上界（双页时是「屏数 − 1」）。 */
+  private maxDisplayIndex(): number {
+    if (this.total <= 0) {
+      return 0;
+    }
+    return Math.ceil(this.total / this.pagesPerSpread()) - 1;
+  }
+
+  /**
+   * 显示索引 → 这一屏的页码（**阅读顺序**，1 或 2 个）。
+   * RTL 时显示索引与对页顺序相反；一屏内的两页页码始终递增（视觉左右由 `visualPages` 决定）。
+   */
+  private pagesOfSpread(displayIndex: number): number[] {
+    const dir: ReadingDirection = this.readerConfig.readerDirection;
+    if (!this.dualPages) {
+      return [toPage(displayIndex, this.total, dir)];
+    }
+    const spreads: number = Math.ceil(this.total / 2);
+    const k: number = dir === ReadingDirection.RTL ? spreads - 1 - displayIndex : displayIndex;
+    const first: number = k * 2;
+    const list: number[] = [first];
+    if (first + 1 < this.total) {
+      list.push(first + 1);
+    }
+    return list;
+  }
+
+  /** 一屏里各页的**视觉**顺序（左→右）：RTL 时早读的页在右，所以反向。 */
+  private visualPages(displayIndex: number): number[] {
+    const pages: number[] = this.pagesOfSpread(displayIndex);
+    if (this.readerConfig.readerDirection === ReadingDirection.RTL) {
+      return pages.slice().reverse();
+    }
+    return pages;
+  }
+
+  /** 双页时单页的宽度：按宽高比撑满高度，且不超过半屏（两页因此紧贴、整体居中）。 */
+  private pageWidth(page: number): number {
+    const half: number = this.viewW / Math.max(1, this.pagesPerSpread());
+    const aspect: number = this.images[page].aspect;
+    if (aspect <= 0 || this.viewH <= 0) {
+      return half;
+    }
+    return Math.min(half, this.viewH * aspect);
+  }
+
+  /** 当前屏的首页（0 起）：横向取这一屏阅读顺序的第一页，纵向就是 `currentPage`。 */
+  private currentFirstPage(): number {
+    if (this.total <= 0) {
+      return 0;
+    }
+    if (this.readerConfig.readerDirection === ReadingDirection.VERTICAL) {
+      return this.currentPage;
+    }
+    return this.pagesOfSpread(this.index)[0];
+  }
+
+  /**
+   * 滑杆显示值：始终是「页号」域（双页也一样，拖到哪一页就跳到含它的那一屏）。
+   * 横向 RTL 时镜像成阅读进度，配合 `Slider.reverse` 让蓝条从右端往左长。
+   */
+  private sliderValue(): number {
+    const page: number = this.currentFirstPage();
+    if (this.readerConfig.readerDirection === ReadingDirection.RTL) {
+      return this.total - 1 - page;
+    }
+    return page;
+  }
+
+  /** 滑杆值（页域）→ 页号（RTL 反解）。 */
+  private fromSlider(raw: number): number {
+    if (this.readerConfig.readerDirection === ReadingDirection.RTL) {
+      return Math.max(0, this.total - 1 - raw);
+    }
+    return raw;
+  }
+
+  /** 页号 → 它所在那一屏的显示索引（RTL 时倒序）。 */
+  private spreadOfPage(page: number): number {
+    const per: number = this.pagesPerSpread();
+    const spreads: number = this.maxDisplayIndex() + 1;
+    const k: number = Math.floor(Math.max(0, page) / per);
+    return Math.min(this.readerConfig.readerDirection === ReadingDirection.RTL ? spreads - 1 - k : k,
+      this.maxDisplayIndex());
   }
 
   /** 纵向：上下滚约一屏（`forward` = 往下）。 */
@@ -755,7 +883,7 @@ export struct ReaderPage {
 
   /** 可缩放图片：捏合缩放、双击放大/复位、放大后单指拖动平移。 */
   @Builder
-  zoomableImage(src: string) {
+  zoomableImage(src: string, page: number) {
     Image(src)
       .objectFit(ImageFit.Contain)
       .width('100%')
@@ -769,9 +897,13 @@ export struct ReaderPage {
         }
         const w: number = px2vp(Number(e.contentWidth));
         const h: number = px2vp(Number(e.contentHeight));
-        if (w > 0 && h > 0 && (w !== this.contentW || h !== this.contentH)) {
-          this.contentW = w;
-          this.contentH = h;
+        if (w > 0 && h > 0) {
+          // 每页自己的宽高比：双页要按它定宽才能「撑满高度 + 紧贴」。
+          this.images[page].aspect = w / h;
+          if (w !== this.contentW || h !== this.contentH) {
+            this.contentW = w;
+            this.contentH = h;
+          }
         }
       })
       // 双击放大/复位走显式动画（`animateTo`，见 `applyDoubleTap`）；拖动与捏合逐帧跟手，
@@ -796,6 +928,10 @@ export struct ReaderPage {
           PinchGesture({ fingers: 2 })
             .onActionStart(() => { this.pinchBase = this.imgScale; })
             .onActionUpdate((e: GestureEvent) => {
+              // 双页共用一个缩放状态：捏合会把两页一起放大，没有意义 → 不响应。
+              if (this.dualPages) {
+                return;
+              }
               const next: number = applyPinch(this.pinchBase, e.scale, ZOOM_MIN, ZOOM_MAX);
               // 缩放中心的补偿由 `scale` 的 `centerX/centerY`（默认 50%）承担，这里只夹取范围。
               // 注意当前偏移必须按**新**比例夹取：缩回 1 倍时范围收成 0，图片自动回中。
@@ -813,6 +949,11 @@ export struct ReaderPage {
             .onAction(() => {
               // 边缘双击 = 两次单击（已经连翻两页），不再缩放；中间双击照旧放大/复位。
               if (this.readerConfig.tapZones === 1 && this.imgScale <= ZOOM_MIN && this.lastTapEdge) {
+                return;
+              }
+              // 双页不做缩放（两页共用一份 scale/offset）：双击只当作显隐操作栏。
+              if (this.dualPages) {
+                this.toggleImmersiveSoon();
                 return;
               }
               this.cancelImmersiveSoon();
@@ -853,8 +994,12 @@ export struct ReaderPage {
     this.cancelImmersiveSoon();
     this.resetZoom();
     this.generation += 1;
-    const page: number = toPage(i, this.total, this.readerConfig.readerDirection);
-    this.loadPage(page);
+    const pages: number[] = this.pagesOfSpread(i);
+    this.loadPage(pages[0]);
+    // 双页时另一页也在屏上：一起加载，但不夺 `currentPage`。
+    for (let k = 1; k < pages.length; k++) {
+      this.loadPage(pages[k], false);
+    }
   }
 
   /** 进度条跳页：直接切到显示索引 `displayIndex` 并加载该页（缺 pToken 会按分块补取）。 */
@@ -862,11 +1007,15 @@ export struct ReaderPage {
     if (this.total <= 0) {
       return;
     }
-    const v: number = Math.max(0, Math.min(this.total - 1, displayIndex));
+    const v: number = Math.max(0, Math.min(this.maxDisplayIndex(), displayIndex));
     this.index = v;
     this.controller.changeIndex(v);
     this.generation += 1;
-    this.loadPage(toPage(v, this.total, this.readerConfig.readerDirection));
+    const pages: number[] = this.pagesOfSpread(v);
+    this.loadPage(pages[0]);
+    for (let k = 1; k < pages.length; k++) {
+      this.loadPage(pages[k], false);
+    }
   }
 
   /** 滑杆显示索引 → 实际页号；未拖动 / 无页返回 -1。 */
@@ -1221,7 +1370,11 @@ export struct ReaderPage {
   private setDirection(next: ReadingDirection): void {
     this.readerConfig.readerDirection = next;
     if (next !== ReadingDirection.VERTICAL) {
-      this.index = toDisplayIndex(this.currentPage, this.total, next);
+      // 一屏多页时，显示索引是「屏号」而不是页号。
+      const spreads: number = this.maxDisplayIndex() + 1;
+      const idx: number = Math.floor(this.currentPage / this.pagesPerSpread());
+      this.index = Math.min(next === ReadingDirection.RTL ? spreads - 1 - idx : idx,
+        this.maxDisplayIndex());
       this.controller.changeIndex(this.index);
     } else {
       // 切到纵向会新建列表：把锚点放在用户当前页，并重置重锚定预算
@@ -1253,7 +1406,7 @@ export struct ReaderPage {
   @Builder
   horizontalPage(page: number) {
     if (this.images[page].url.length > 0) {
-      this.zoomableImage(this.images[page].url)
+      this.zoomableImage(this.images[page].url, page)
     } else if (this.images[page].failed) {
       Column() {
         // 重试块自己带 `onClick`：点它只重取本页，不切操作栏（父层的 `TapGesture` 不会吞子节点的点击）。
@@ -1287,18 +1440,43 @@ export struct ReaderPage {
     }
   }
 
+  /**
+   * 一屏：单页（整宽）或双页（两张按宽高比定宽、中间不留缝）。
+   * 居中靠外层 `Row` 的 `justifyContent(Center)`；两页宽度按高度撑满后相加，正好紧贴。
+   */
+  @Builder
+  spreadView(displayIndex: number) {
+    Row() {
+      ForEach(this.visualPages(displayIndex), (page: number) => {
+        if (this.dualPages) {
+          Column() {
+            this.horizontalPage(page)
+          }
+          .height('100%')
+          .width(this.viewW > 0 && this.images[page].aspect > 0 ? this.pageWidth(page) : '50%')
+        } else {
+          Column() {
+            this.horizontalPage(page)
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+        }
+      }, (page: number) => `${page}`)
+    }
+    .width('100%')
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .alignItems(VerticalAlign.Center)
+  }
+
   /** 横向翻页（LTR / RTL）。 */
   @Builder
   horizontalPager() {
     Swiper(this.controller) {
       Repeat(this.pageIndices)
         .each((ri: RepeatItem<number>) => {
-          Column() {
-            this.horizontalPage(toPage(ri.item, this.total, this.readerConfig.readerDirection))
-          }
-          .width('100%')
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
+          this.spreadView(ri.item)
         })
         .key((i: number) => `${i}`)
     }
@@ -1521,14 +1699,17 @@ export struct ReaderPage {
       // 逐页动画+加载；这里只在 `End`/`Click` 时提交一次（官方对"松开才生效"的常规做法）。
       Stack({ alignContent: Alignment.TopStart }) {
         Slider({
-          value: this.readerConfig.readerDirection === ReadingDirection.VERTICAL ? this.currentPage : this.index,
+          value: this.sliderValue(),
           min: 0,
           max: this.total - 1,
-          step: 1
+          step: 1,
+          // RTL：官方 `reverse` 让水平滑杆从右往左（蓝条从右端开始），与阅读方向一致。
+          reverse: this.readerConfig.readerDirection === ReadingDirection.RTL
         })
           .width('100%')
           .onChange((value: number, mode: SliderChangeMode) => {
-            const v: number = Math.round(value);
+            // 滑杆值是镜像过的，先换回显示索引；纵向原样。
+            const v: number = this.fromSlider(Math.round(value));
             if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) {
               // 拖动中只跟手 + 重建 5 格窗口（只用已缓存 cells），停稳 120ms 才取块。
               this.scrubPage = v;
@@ -1549,7 +1730,8 @@ export struct ReaderPage {
                 this.progress.save(this.gid, v);
                 this.listScroller.scrollToIndex(v);
               } else {
-                this.jumpTo(v);
+                // 横向滑杆是页域：换算成「含这一页的那一屏」再跳。
+                this.jumpTo(this.spreadOfPage(v));
               }
             }
           })
@@ -1564,9 +1746,7 @@ export struct ReaderPage {
       })
       Row({ space: 8 }) {
         // 页码是确定性的：分母来自详情（`DetailParam.pages`）；拖动时按实际页显示（RTL 也一致）。
-        Text(this.scrubPage >= 0
-          ? `${this.scrubTarget() + 1} / ${this.total}`
-          : `${this.displayPage() + 1} / ${this.total}`)
+        Text(this.pageLabelText())
           .fontSize(12)
           .fontColor($r('app.color.text_secondary'))
           .layoutWeight(1)
@@ -1616,6 +1796,56 @@ export struct ReaderPage {
         }
       })
       .width('100%')
+      Row({ space: 8 }) {
+        Text('双页模式')
+          .fontSize(14)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+        Select([{ value: '自动' }, { value: '单页' }, { value: '双页' }])
+          .selected(this.readerConfig.dualPage)
+          .value(DUAL_PAGE_LABELS[this.readerConfig.dualPage])
+          .enabled(this.readerConfig.readerDirection !== ReadingDirection.VERTICAL)
+          .onSelect((index: number) => {
+            this.setDualPage(index);
+          })
+      }
+      .width('100%')
+      .padding({ top: 8 })
+      .alignItems(VerticalAlign.Center)
+      // 阅读习惯类选项放在阅读器里（用户边看边调），不再放到应用设置页。
+      Row({ space: 8 }) {
+        Text('翻页区域')
+          .fontSize(14)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+        Select([{ value: TAP_ZONE_LABELS[0] }, { value: TAP_ZONE_LABELS[1] }])
+          .selected(this.readerConfig.tapZones)
+          .value(TAP_ZONE_LABELS[this.readerConfig.tapZones])
+          .onSelect((index: number) => {
+            this.readerConfig.tapZones = index;
+          })
+      }
+      .width('100%')
+      .padding({ top: 8 })
+      .alignItems(VerticalAlign.Center)
+      Row({ space: 8 }) {
+        Text('纵向最大宽度')
+          .fontSize(14)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+        Select(VERTICAL_WIDTH_LABELS.map((label: string) => {
+          const option: SelectOption = { value: label };
+          return option;
+        }))
+          .selected(VERTICAL_WIDTH_VALUES.indexOf(this.readerConfig.verticalMaxWidth))
+          .value(VERTICAL_WIDTH_LABELS[VERTICAL_WIDTH_VALUES.indexOf(this.readerConfig.verticalMaxWidth)])
+          .onSelect((index: number) => {
+            this.readerConfig.verticalMaxWidth = VERTICAL_WIDTH_VALUES[index];
+          })
+      }
+      .width('100%')
+      .padding({ top: 8 })
+      .alignItems(VerticalAlign.Center)
       Row({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.lock'))
           .fontSize(18)

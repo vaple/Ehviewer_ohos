@@ -550,6 +550,9 @@ export struct AppShell {
     // 折叠屏展开不断裂：Auto 会在宽屏进分栏（左 NavBar + 右空 content），强制 Stack 单栏铺满。
     .mode(NavigationMode.Stack)
     .navDestination(this.pageMap)
+    // 页面内容背景：导航内容区默认是系统背景（深色下纯黑），与 `bg_primary` 的页面/侧栏不一致，
+    // 限宽页（设置/下载/评论…）两侧就会露出两条纯黑边。
+    .backgroundColor($r('app.color.bg_primary'))
     // 更新提示：半模态而不是弹窗——release 说明原文要能滚动看全。
     .bindSheet($$this.updatePromptOpen, this.updatePromptSheet(), {
         preferType: this.wideSheet() ? SheetType.CENTER : undefined,

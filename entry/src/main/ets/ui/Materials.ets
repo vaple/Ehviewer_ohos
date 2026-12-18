@@ -134,7 +134,7 @@ export const JUMP_SHEET_H: number = 380;
 /** 阅读选项半模态高度（vp）。内容只有「方向」段控件 + 两个开关行（约 200vp），
  * 默认挡位（LARGE）会拉成近全屏。同 `JUMP_SHEET_H`：`FIT_CONTENT` 真机不生效，只能给固定挡位。
  */
-export const READER_SHEET_H: number = 260;
+export const READER_SHEET_H: number = 440;
 /** 评论输入胶囊高度（vp）。 */
 export const COMMENT_BAR_H: number = 52;
 /** 评论输入胶囊离屏幕底边的距离（vp，不含安全区）。 */

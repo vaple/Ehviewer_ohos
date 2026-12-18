@@ -54,11 +54,6 @@ const THUMB_SIZE_OPTIONS: ThumbSizeOption[] = [
 /** `SuffixSelect` 用的纯文本选项：从 `THUMB_SIZE_OPTIONS` 派生（单一来源，避免文案漂移）。 */
 const THUMB_SIZE_LABELS: string[] = THUMB_SIZE_OPTIONS.map((o: ThumbSizeOption) => o.label);
 
-/** 纵向图片最大宽度选项（下标 → 值 vp；0 = 不限）。 */
-const VERTICAL_WIDTH_VALUES: number[] = [0, 800, 1000, 1200];
-const VERTICAL_WIDTH_LABELS: string[] = ['不限', '800', '1000', '1200'];
-/** 点击翻页区域（下标即 `ReaderSettings.tapZones`：0=关闭 / 1=三段）。 */
-const TAP_ZONE_LABELS: string[] = ['关闭', '三段'];
 /** 显示模式选项（下标即 `DisplaySettings.displayMode`：0 跟随系统 / 1 浅色 / 2 深色）。 */
 const DISPLAY_MODE_LABELS: string[] = ['跟随系统', '浅色', '深色'];
 
@@ -632,7 +627,55 @@ export struct SettingsPage {
     this.sitePageUrl = '';
   }
 
-  /** 预加载页数行：标题 + 当前值 + 0–10 滑块（`which` 0=前向 / 1=后向）。 */
+  /**
+   * 预加载卡片：标题 + 当前值 + 0–10 滑块（`which` 0=前向 / 1=后向）。
+   * 外边距 24vp／内边距 16vp／圆角 16／`bg_secondary`：与 `HdsListItemCard` 逐项一致，混排时不显突兀。
+   */
+  @Builder
+  prefetchCard(label: string, which: number) {
+    // 外层只负责 24vp 外缩（`width('100%')` + margin 会向右溢出 48vp，真机实测卡片右缘顶到屏幕边）。
+    Column() {
+      Column({ space: 6 }) {
+      Row() {
+        Text(label)
+          .fontSize(16)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+        // 直接读 `ReaderSettings`（`@Builder` 参数是快照，用参数会让数字不跟手）。
+        Text(`${which === 0 ? this.readerConfig.prefetchAhead : this.readerConfig.prefetchBehind} 页`)
+          .fontSize(12)
+          .fontColor($r('app.color.text_secondary'))
+      }
+      .width('100%')
+
+      Slider({
+        value: which === 0 ? this.readerConfig.prefetchAhead : this.readerConfig.prefetchBehind,
+        min: PREFETCH_MIN,
+        max: PREFETCH_MAX,
+        step: 1
+      })
+        .width('100%')
+        .onChange((v: number) => {
+          const n: number = clampPrefetch(v);
+          if (which === 0) {
+            this.readerConfig.prefetchAhead = n;
+          } else {
+            this.readerConfig.prefetchBehind = n;
+          }
+        })
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, top: 12, bottom: 8 })
+      .backgroundColor($r('app.color.bg_secondary'))
+      .borderRadius(CARD_RADIUS)
+    }
+    .width('100%')
+    // 外缩交给 Scroll 内容的内边距（实测那一层已经有 54px，`HdsListItemCard` 正是从 54px 起）；
+    // 这里再加 padding 会让卡片比别的设置项窄一圈（实测 81 vs 54）。
+    .margin({ bottom: CARD_GAP })
+  }
+
+  /** 旧版预加载行（已由 `prefetchCard` 取代，保留最小实现供滚动占位测量时对照）。 */
   @Builder
   prefetchRow(label: string, which: number) {
     Column({ space: 4 }) {
@@ -917,56 +960,16 @@ export struct SettingsPage {
             }
 
             SubHeaderV2({ title: new SubHeaderV2Title({ primaryTitle: '阅读' }) })
-            // 点击区域：宽屏平板最常见的手势（左右边缘点一下翻页），手机上也能用；默认开启三段。
-            HdsListItemCard({
-              textItem: {
-                primaryText: { text: '点击翻页区域' },
-                secondaryText: { text: this.readerConfig.tapZones === 1
-                  ? '左右 30% 翻页，中间 40% 显示/隐藏操作栏' : '单击只显示/隐藏操作栏，翻页用手势' }
-              },
-              suffixItem: new SuffixSelect({
-                value: TAP_ZONE_LABELS[this.readerConfig.tapZones],
-                optionValues: TAP_ZONE_LABELS,
-                optionSymbol: [],
-                onSelect: (index: number, _text: string) => {
-                  this.readerConfig.tapZones = index;
-                }
-              })
-            })
-            // 纵向图片最大宽度：平板宽屏上条漫被拉到整宽会高得没法读（0=不限）。
-            HdsListItemCard({
-              textItem: {
-                primaryText: { text: '纵向图片最大宽度' },
-                secondaryText: { text: this.readerConfig.verticalMaxWidth > 0
-                  ? `${this.readerConfig.verticalMaxWidth}vp，居中显示` : '不限（跟随屏幕宽度）' }
-              },
-              suffixItem: new SuffixSelect({
-                value: VERTICAL_WIDTH_LABELS[VERTICAL_WIDTH_VALUES.indexOf(this.readerConfig.verticalMaxWidth)],
-                optionValues: VERTICAL_WIDTH_LABELS,
-                optionSymbol: [],
-                onSelect: (index: number, _text: string) => {
-                  this.readerConfig.verticalMaxWidth = VERTICAL_WIDTH_VALUES[index];
-                }
-              })
-            })
-            // 预加载窗口：0–10 可调（前向/后向各一个滑块）；阅读器取 `ReaderSettings` 的实时值。
-            Column() {
-              Column({ space: 10 }) {
-                this.prefetchRow('前向预加载', 0)
-                this.prefetchRow('后向预加载', 1)
-                Text('预加载越多翻页越顺，但请求更频繁、更容易被站点限流。')
-                  .fontSize(12)
-                  .fontColor($r('app.color.text_secondary'))
-                  .width('100%')
-              }
+            // 预加载窗口：0–10 可调；阅读器取 `ReaderSettings` 的实时值。
+            // 两张「卡」与 `HdsListItemCard` 同外缩（24vp）/内距/圆角/底色，不再是一块灰底里塞两行。
+            this.prefetchCard('前向预加载', 0)
+            this.prefetchCard('后向预加载', 1)
+            Text('预加载越多翻页越顺，但请求更频繁、更容易被站点限流。')
+              .fontSize(12)
+              .fontColor($r('app.color.text_secondary'))
               .width('100%')
-              .padding(12)
-              .backgroundColor($r('app.color.bg_secondary'))
-              .borderRadius(CARD_RADIUS)
-            }
-            .width('100%')
-            .padding({ left: PAGE_PADDING, right: PAGE_PADDING })
-            .margin({ bottom: CARD_GAP })
+              .padding({ left: 16, right: 16 })
+              .margin({ bottom: CARD_GAP })
 
             SubHeaderV2({ title: new SubHeaderV2Title({ primaryTitle: '下载' }) })
             HdsListItemCard({
