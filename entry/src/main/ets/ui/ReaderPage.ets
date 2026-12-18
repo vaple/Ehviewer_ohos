@@ -196,6 +196,8 @@ export struct ReaderPage {
   private panBaseY: number = 0;
   @Local viewW: number = 0;
   @Local viewH: number = 0;
+  /** 阅读区（横向 Swiper / 纵向 List）在应用窗口里的左缘（vp）：把触点的窗口 x 换算成阅读区 x。 */
+  private viewX: number = 0;
   /** `ImageFit.Contain` 实际绘制的图片尺寸（vp，来自 `Image.onComplete` 的 `contentWidth/Height`）。 */
   private contentW: number = 0;
   private contentH: number = 0;
@@ -303,11 +305,16 @@ export struct ReaderPage {
     }
   }
 
-  /** 读单击位置（组件局部坐标，vp）；拿不到时按「中间」处理（只切操作栏，绝不误翻页）。 */
-  private tapLocalX(e: GestureEvent): number {
+  /**
+   * 读单击位置（相对阅读区左缘，vp）：取触点相对应用窗口的 `globalX`，减去阅读区在窗口里的左缘。
+   * 这样 `onReaderTap` 直接按整个阅读区宽度判断左/中/右分区，不必再按单页图片的局部坐标反推页面偏移
+   * （双页时右页图片的 localX 永远不到半屏，会被误判为中间区）。
+   * 拿不到触点时按「中间」处理（只切操作栏，绝不误翻页）。
+   */
+  private tapContentX(e: GestureEvent): number {
     const fingers: FingerInfo[] = e.fingerList;
-    if (fingers !== undefined && fingers.length > 0 && fingers[0].localX >= 0) {
-      return fingers[0].localX;
+    if (fingers !== undefined && fingers.length > 0 && fingers[0].globalX >= 0) {
+      return fingers[0].globalX - this.viewX;
     }
     return -1;
   }
@@ -914,7 +921,7 @@ export struct ReaderPage {
           // 单击/双击都限制移动阈值：超过就是滑动，分别让给 Swiper / 平移。
           TapGesture({ count: 1, distanceThreshold: ReaderPage.TAP_SLOP })
             .onAction((e: GestureEvent) => {
-              this.onReaderTap(this.tapLocalX(e));
+              this.onReaderTap(this.tapContentX(e));
             }),
           PinchGesture({ fingers: 2 })
             .onActionStart(() => { this.pinchBase = this.imgScale; })
@@ -1482,6 +1489,7 @@ export struct ReaderPage {
     .onAreaChange((_o: Area, n: Area) => {
       this.viewW = Number(n.width);
       this.viewH = Number(n.height);
+      this.viewX = n.globalPosition.x !== undefined ? Number(n.globalPosition.x) : 0;
     })
     .onAnimationStart((_index: number, _target: number) => {
       // 翻页动画一起手就取消待触发的单击（快滑不切操作栏）。
@@ -1536,13 +1544,14 @@ export struct ReaderPage {
     .gesture(
       TapGesture({ count: 1, distanceThreshold: ReaderPage.TAP_SLOP })
         .onAction((e: GestureEvent) => {
-          this.onReaderTap(this.tapLocalX(e));
+          this.onReaderTap(this.tapContentX(e));
         })
     )
     .onAreaChange((_old: Area, now: Area) => {
       // 纵向也要知道视口尺寸：左右分区滚一屏要用高度，分区宽度要用宽度。
       this.viewW = Number(now.width);
       this.viewH = Number(now.height);
+      this.viewX = now.globalPosition.x !== undefined ? Number(now.globalPosition.x) : 0;
     })
     .onScrollStart(() => {
       this.scrolling = true;
