@@ -17,4 +17,4 @@ entry/src/main/resources/rawfile/*.tsv text eol=lf
 *.cer binary
 
 # 真实站点 HTML 快照只用于解析器单测，不计入 GitHub 语言统计
-entry/src/test/fixtures/** -linguist-detectable
+entry/src/ohosTest/ets/test/local/fixtures/** -linguist-detectable

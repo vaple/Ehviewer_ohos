@@ -59,6 +59,7 @@ HarmonyOS NEXT 移植。与 E-Hentai / ExHentai 官方无关：只提供客户�
 
 ```
 git config core.hooksPath .githooks
+chmod +x .githooks/pre-commit
 ```
 
 发布包（未签名）用 DevEco 的 Build → Build Hap(s) 选择 release 模式即可，
@@ -66,24 +67,27 @@ git config core.hooksPath .githooks
 
 ## 测试
 
-**本地单测**（不需要设备、不需要网络，覆盖解析器 / URL / 状态 / 服务层）：
+鸿蒙 PC 上的 DevEco 不再提供 previewer，原来的本地单测（`hvigorw test`）跑不起来。
+**全部用例已迁到 `entry/src/ohosTest/ets/test/`**（`local/` 下是原先的本地单测，覆盖解析器 / URL / 状态 / 服务层），
+统一在真机上用 `aa test` 跑。
 
+```bash
+# 1) 构建测试模块并安装（install -r 保留应用数据）
+devecocli build --modules "entry@ohosTest"
+hdc -t <serial> install -r entry/build/default/outputs/ohosTest/entry-ohosTest-signed.hap
+
+# 2) 先拉起 App（否则测试拿不到 context）
+hdc -t <serial> shell aa start -a EntryAbility -b io.github.vaple.ehviewer
+
+# 3) 按 class 跑（Describe 名）；不传 -s class 就是整包，真机上耗时较长
+hdc -t <serial> shell aa test -b io.github.vaple.ehviewer -m entry_test \
+  -s unittest OpenHarmonyTestRunner -s class GalleryListParser -s timeout 600000
 ```
-<DevEco>/tools/hvigor/bin/hvigorw test --mode module -p module=entry@default -p buildMode=debug
-```
 
-> 注意：`hvigorw test` 的退出码恒为 0，判断成败要看日志里有没有
-> `ERROR: Error in <用例名>`。
-
-**设备集成测试**（需要真机 / 模拟器，且设备能直连 e-hentai.org）：
-
-1. 构建并安装 `entry@ohosTest`
-2. 拉起 App 后执行
-   `aa test -b io.github.vaple.ehviewer -m entry_test -s unittest OpenHarmonyTestRunner -s timeout 60000`
-
-这组用例以**未登录**身份访问公开页面，不需要任何账号或 Cookie。
-`entry/src/test/fixtures/` 里是真实站点的 HTML 快照（含少量真实标题文本），
-只用于解析器单测，不含任何图片或凭据。
+> 判据：`OHOS_REPORT_RESULT: stream=Tests run: N, Failure: 0, Error: 0, Pass: N`
+> 加上末尾 `TestFinished-ResultCode: 0`；有失败会打印 `Failure: n` 与失败用例名。
+> 设备集成用例（`EhClient*` 等）需要真机能直连 e-hentai.org，以未登录身份访问公开页面，不需要账号或 Cookie。
+> `entry/src/ohosTest/ets/test/local/fixtures/` 里是真实站点的 HTML 快照（含少量真实标题文本），只用于解析器用例。
 
 ## 目录结构
 
@@ -98,8 +102,7 @@ entry/src/main/ets/service/  图片缓存、下载、诊断、分享
 entry/src/main/ets/state/    设置与窗口状态的 V2 状态容器
 entry/src/main/ets/ui/       页面与组件
 entry/src/main/resources/    资源、配色令牌、图标
-entry/src/test/              本地单测（Hypium）
-entry/src/ohosTest/          设备集成测试
+entry/src/ohosTest/          设备测试（Hypium）：`local/` 是解析器/URL/状态/服务层用例，其余是集成用例
 ```
 
 ## 隐私

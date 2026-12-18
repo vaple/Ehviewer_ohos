@@ -10,8 +10,8 @@
     # 无视缓存，直接按上游最新重新生成
     python scripts/tagdb/build_tagdb.py
 
-    # 用本地已下载的上游快照（例如 %TEMP%\\ehtag_db.text.json），省掉重复下载
-    python scripts/tagdb/build_tagdb.py --src "$env:TEMP\\ehtag_db.text.json"
+    # 用本地已下载的上游快照（例如 /tmp/ehtag_db.text.json），省掉重复下载
+    python3 scripts/tagdb/build_tagdb.py --src /tmp/ehtag_db.text.json
 
     # 只校验：已生成的产物与当前源数据是否同步（不联网、不写文件）
     python scripts/tagdb/build_tagdb.py --src ... --check
@@ -101,7 +101,7 @@ def load_source(src: str | None) -> dict:
             raise SystemExit(
                 f"下载失败：{exc}\n"
                 "可先手动下载再用 --src 指向本地文件，例如：\n"
-                f'  python scripts/tagdb/build_tagdb.py --src "$env:TEMP\\ehtag_db.text.json"'
+                f'  python3 scripts/tagdb/build_tagdb.py --src /tmp/ehtag_db.text.json'
             )
         try:
             return json.loads(raw.decode("utf-8"))
