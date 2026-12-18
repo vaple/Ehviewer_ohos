@@ -14,7 +14,7 @@ import { SearchPage } from './SearchPage';
 import { ReaderPage } from './ReaderPage';
 import { SettingsPage } from './SettingsPage';
 import { DownloadsPage } from './DownloadsPage';
-import { HDS_MATERIAL, PAGE_PADDING, sheetBackdrop } from './Materials';
+import { HDS_MATERIAL, PAGE_PADDING, SHEET_WIDE_W, sheetBackdrop } from './Materials';
 import { RANK_CHIPS_H, TITLE_BAR_H } from './NavStyle';
 import { RANK_RANGES, RankState } from '../state/RankState';
 import { SessionState } from '../state/SessionState';
@@ -44,6 +44,8 @@ export struct AppShell {
   @Local currentTab: number = 0;
   /** 系统安全区（状态栏 / 手势条，vp；运行时读，不写死机型值）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
+  /** 窗口尺寸（官方 `@Env`，vp）：宽屏半模态改居中面板。 */
+  @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
   private tabsController: HdsTabsController = new HdsTabsController();
   /** 上一次记录的安全区日志（只在数值变化时打，避免 `onAreaChange` 刷屏）。 */
   private lastSafeAreaLog: string = '';
@@ -399,6 +401,10 @@ export struct AppShell {
     }
   }
 
+  /** 宽屏（lg 及以上）：半模态改居中面板。 */
+  private wideSheet(): boolean {
+    return this.windowSize.width >= 840;
+  }
   build() {
     HdsNavigation(this.pageStack) {
       HdsTabs({ controller: this.tabsController }) {
@@ -488,6 +494,8 @@ export struct AppShell {
     .navDestination(this.pageMap)
     // 更新提示：半模态而不是弹窗——release 说明原文要能滚动看全。
     .bindSheet($$this.updatePromptOpen, this.updatePromptSheet(), {
+        preferType: this.wideSheet() ? SheetType.CENTER : undefined,
+        width: this.wideSheet() ? SHEET_WIDE_W : undefined,
       title: { title: `发现新版本 ${this.promptVersion}` },
       height: SheetSize.MEDIUM,
       // 半模态材质必须组件级设置（应用级开关不覆盖 `bindSheet`，见 `Materials.ets`）。

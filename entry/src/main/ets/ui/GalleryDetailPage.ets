@@ -41,7 +41,7 @@ import { CATEGORY_UNKNOWN, languageOf } from '../parser/ParserUtils';
 import { tagQueryOf, GalleryDetailParser } from '../parser/GalleryDetailParser';
 import { errorText } from '../common/ErrorText';
 import { catColor, catLabel } from './CategoryStyle';
-import { CARD_RADIUS, ACTION_BAR_BTN_H, ACTION_BAR_H, ACTION_BAR_MARGIN, CONTENT_MAX_W, HDS_MATERIAL, JUMP_SHEET_H, PAGE_PADDING, THUMB_RADIUS, TOUCH_MIN, commentScoreColor, sheetBackdrop } from './Materials';
+import { CARD_RADIUS, ACTION_BAR_BTN_H, ACTION_BAR_H, ACTION_BAR_MARGIN, CONTENT_MAX_W, HDS_MATERIAL, JUMP_SHEET_H, PAGE_PADDING, SHEET_WIDE_W, THUMB_RADIUS, TOUCH_MIN, commentScoreColor, sheetBackdrop } from './Materials';
 import { commentDateText, commentScoreText } from '../common/CommentText';
 import { galleryGeometryId } from './GalleryRow';
 import { SkeletonBlock } from './Skeleton';
@@ -1188,6 +1188,12 @@ export struct GalleryDetailPage {
     }
   }
 
+  /** 宽屏（lg/xl）：半模态改居中面板。 */
+  private wideSheet(): boolean {
+    const bp: WidthBreakpoint = this.windowBreakpoint.widthBreakpoint;
+    return bp === WidthBreakpoint.WIDTH_LG || bp === WidthBreakpoint.WIDTH_XL;
+  }
+
   /** 重试：清错误 → 重新拉详情（`data` 仍为空则回到骨架态）。 */
   private retryLoad(): void {
     this.message = '';
@@ -1524,6 +1530,9 @@ export struct GalleryDetailPage {
       .height('100%')
       // 收藏分类：官方半模态 + 系统材质（不再自绘遮罩浮层）。
       .bindSheet($$this.showSheet, this.sheetContent(), {
+        // 宽屏：默认「跟手」样式只有 ~360vp 宽且不吃 detents（实测底部 42% 空白），显式改居中 + 定宽。
+        preferType: this.wideSheet() ? SheetType.CENTER : undefined,
+        width: this.wideSheet() ? SHEET_WIDE_W : undefined,
         title: { title: this.sheetKind === 1 ? '选择收藏夹' : (this.sheetKind === 3 ? '跳页' : (this.sheetKind === 4 ? '标签释义' : '下载')) },
         // 跳页按内容定高；收藏 / 下载 / 释义都用中/大两档（释义正文长，靠大档 + 内部滚动）。
         detents: this.sheetKind === 3

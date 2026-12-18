@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { AppStorageV2, ColorMetrics, LengthMetrics, PersistenceV2, SymbolGlyphModifier, promptAction } from '@kit.ArkUI';
+import { AppStorageV2, ColorMetrics, LengthMetrics, PersistenceV2, SymbolGlyphModifier, promptAction, window } from '@kit.ArkUI';
 import { EhSite, EhUrl } from '../network/EhUrl';
 import { CookieStore } from '../network/CookieStore';
 import { RcpHttpClient } from '../network/RcpHttpClient';
@@ -23,7 +23,7 @@ import { GalleryRowSkeleton, SKELETON_ROW_INDICES } from './GalleryRowSkeleton';
 import { ImageStore } from '../service/ImageStore';
 import { catLabel } from './CategoryStyle';
 import { FavCatSheet, FavCatOption } from './FavCatSheet';
-import { CARD_GAP, CONTENT_MAX_W_WIDE, PAGE_PADDING, TOUCH_MIN, sheetBackdrop } from './Materials';
+import { CARD_GAP, CONTENT_MAX_W_WIDE, PAGE_PADDING, SHEET_WIDE_W, TOUCH_MIN, sheetBackdrop } from './Materials';
 import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
 import { RefreshSpinner } from './RefreshSpinner';
 
@@ -78,6 +78,8 @@ export struct FavoritesPage {
   private moveToken: string = '';
   /** 系统安全区（顶部避让 = safeTop + 标题栏高）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
+  /** 窗口尺寸（官方 `@Env`，vp）：宽屏半模态改居中面板。 */
+  @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
   /** 收藏列表滚动器（标题栏渐变模糊用）。 */
   private scroller: Scroller = new Scroller();
   /** 搜索框控制器（官方收键盘手段：`SearchController.stopEditing()`）。 */
@@ -925,6 +927,10 @@ export struct FavoritesPage {
     };
   }
 
+  /** 宽屏（lg 及以上）：半模态改居中面板。 */
+  private wideSheet(): boolean {
+    return this.windowSize.width >= 840;
+  }
   build() {
     HdsNavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
@@ -1089,6 +1095,8 @@ export struct FavoritesPage {
       .height('100%')
       // 移动收藏夹：官方半模态 + 系统材质（原自绘遮罩浮层已删）。
       .bindSheet(this.moveGid >= 0 || this.batchMove, this.catSheet(), {
+        preferType: this.wideSheet() ? SheetType.CENTER : undefined,
+        width: this.wideSheet() ? SHEET_WIDE_W : undefined,
         title: { title: '移动到收藏夹' },
         // 内容是 List（无固有高度，`FIT_CONTENT` 量不出来）：半屏起步，可上拖到全屏。
         detents: [SheetSize.MEDIUM, SheetSize.LARGE],

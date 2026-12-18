@@ -35,7 +35,7 @@ import { QuickSearchSheet } from './QuickSearchSheet';
 import { FilterPanel } from './FilterPanel';
 import { SearchHistoryPanel } from './SearchHistoryPanel';
 import { SCOPES, scopeShort } from '../search/FilterCatalog';
-import { CARD_GAP, CONTENT_MAX_W_WIDE, PAGE_PADDING, TOUCH_MIN, sheetBackdrop } from './Materials';
+import { CARD_GAP, CONTENT_MAX_W_WIDE, PAGE_PADDING, SHEET_WIDE_W, TOUCH_MIN, sheetBackdrop } from './Materials';
 import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
 import { RefreshSpinner } from './RefreshSpinner';
 
@@ -1013,6 +1013,10 @@ export struct SearchPage {
     })
   }
 
+  /** 宽屏（lg 及以上）：半模态改居中面板。 */
+  private wideSheet(): boolean {
+    return this.windowSize.width >= 840;
+  }
   build() {
     HdsNavDestination() {
       Column() {
@@ -1205,6 +1209,8 @@ export struct SearchPage {
     .dynamicHideTitleBar({ hideTitleArea: true, hideBottomBuilder: true, mode: HideMode.SCROLL_UP })
     // 半模态只承载「快速搜索」（筛选已回到页面内联，同一节点也只能挂一个，#45）。
     .bindSheet($$this.showSheet, this.sheetContent(), {
+        preferType: this.wideSheet() ? SheetType.CENTER : undefined,
+        width: this.wideSheet() ? SHEET_WIDE_W : undefined,
       title: { title: '快速搜索' },
       // 内容是 List（无固有高度，`FIT_CONTENT` 量不出来）：半屏起步，可上拖到全屏。
       detents: [SheetSize.MEDIUM, SheetSize.LARGE],

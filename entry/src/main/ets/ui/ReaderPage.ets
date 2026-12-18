@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { image } from '@kit.ImageKit';
 import { AppStorageV2, CapsuleSegmentButtonV2, PersistenceV2, SegmentButtonV2Items, UIContext, uiMaterial, window } from '@kit.ArkUI';
 import { systemShare } from '@kit.ShareKit';
+import { KeyCode } from '@ohos.multimodalInput.keyCode';
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import { EhSite, EhUrl } from '../network/EhUrl';
 import { CookieStore } from '../network/CookieStore';
@@ -32,7 +33,7 @@ import { ReaderSettings, readerSettings } from '../state/ReaderSettings';
 import { HdsNavDestination } from '@kit.UIDesignKit';
 import { ReadingProgressStore } from '../state/ReadingProgressStore';
 import { WindowState } from '../state/WindowState';
-import { READER_SHEET_H, TOUCH_MIN, sheetBackdrop } from './Materials';
+import { READER_SHEET_H, SHEET_WIDE_W, TOUCH_MIN, sheetBackdrop } from './Materials';
 import { TITLE_BAR_H, navTitleBarStyle } from './NavStyle';
 import { setDiagContext } from '../service/CrashCollector';
 
@@ -50,6 +51,8 @@ class ReaderImage {
 struct ReaderImageItem {
   @Require @Param image: ReaderImage;
   @Require @Param index: number;
+  /** 图片最大宽度（vp；0 = 不限，跟容器等宽）。平板宽屏上条漫被拉到 1900vp 会高得没法读。 */
+  @Param maxW: number = 0;
   @Event onLoaded: (index: number) => void = (_index: number) => {};
   @Event onRetry: (index: number) => void = (_index: number) => {};
 
@@ -79,6 +82,8 @@ struct ReaderImageItem {
       }
     }
     .width('100%')
+    // 限宽后靠 `Column` 的水平居中（默认居中）把图放在屏幕中间。
+    .constraintSize(this.maxW > 0 ? { maxWidth: this.maxW } : {})
   }
 }
 
@@ -93,6 +98,9 @@ export struct ReaderPage {
   /** 取数代际（跳页/跳转即 +1；过期响应的 focus 写直接丢弃）。 */
   private generation: number = 0;
   private static PREVIEW_PER_CHUNK: number = 20;
+  /** 阅读器底栏内容的最大宽度（vp）：宽屏上进度条不要横跨整屏。 */
+  private static readonly BAR_MAX_W: number = 720;
+
   /** 点击手势移动阈值（vp）：超过即判为滑动，避免快滑被吞成单击（默认值是 2^31-1）。 */
   private static readonly TAP_SLOP: number = 10;
   /** 放大后单指平移手势的 tag：未放大时在 `onGestureJudgeBegin` 里拒绝它，把拖动让给 Swiper。 */
@@ -168,6 +176,8 @@ export struct ReaderPage {
   private hostContext: common.Context | undefined = undefined;
   /** 状态栏高度：操作栏显示时顶栏要避让（否则时钟/电池压在标题和图标上）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
+  /** 窗口尺寸（官方 `@Env`，vp）：宽屏半模态改居中面板。 */
+  @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
   private pinchBase: number = ZOOM_MIN;
   private panBaseX: number = 0;
   private panBaseY: number = 0;
@@ -284,6 +294,42 @@ export struct ReaderPage {
     } else {
       this.controller.showPrevious();
     }
+  }
+
+  /**
+   * 键盘翻页（2in1 / 外接键盘）：←/→/↑/↓/PageUp/PageDown/空格。
+   * 方向语义按**阅读方向**：LTR 右=下一页、RTL 左=下一页；↑/PageUp 恒为上一页，↓/空格恒为下一页。
+   * 返回 `true` 表示已消费（不消费的话 ArkUI 会把方向键当焦点导航，把焦点移走）。
+   */
+  private onReaderKey(event: KeyEvent): boolean {
+    if (event.type !== KeyType.Down || this.total <= 0) {
+      return false;
+    }
+    const code: number = event.keyCode;
+    const vertical: boolean = this.readerConfig.readerDirection === ReadingDirection.VERTICAL;
+    const rtl: boolean = this.readerConfig.readerDirection === ReadingDirection.RTL;
+    let forward: boolean = false;
+    let backward: boolean = false;
+    if (code === KeyCode.KEYCODE_DPAD_DOWN || code === KeyCode.KEYCODE_PAGE_DOWN
+      || code === KeyCode.KEYCODE_SPACE) {
+      forward = true;
+    } else if (code === KeyCode.KEYCODE_DPAD_UP || code === KeyCode.KEYCODE_PAGE_UP) {
+      backward = true;
+    } else if (code === KeyCode.KEYCODE_DPAD_RIGHT) {
+      forward = !rtl;
+      backward = rtl;
+    } else if (code === KeyCode.KEYCODE_DPAD_LEFT) {
+      forward = rtl;
+      backward = !rtl;
+    } else {
+      return false;
+    }
+    if (vertical) {
+      this.scrollScreen(forward);
+    } else {
+      this.turnPage(forward);
+    }
+    return true;
   }
 
   /** 纵向：上下滚约一屏（`forward` = 往下）。 */
@@ -1292,14 +1338,22 @@ export struct ReaderPage {
       Repeat(this.images)
         .each((ri: RepeatItem<ReaderImage>) => {
           ListItem() {
-            ReaderImageItem({
-              image: ri.item,
-              index: ri.index,
-              onLoaded: (i: number) => { this.onImageLoaded(i); },
-              onRetry: (i: number) => {
-                this.loadPage(i, i === this.currentPage);
-              }
-            })
+            // `ListItem` 横向是 Start 对齐：限宽后只给 maxWidth 会贴左（真机实测图列 x=0），
+            // 所以外面套一层居中的 `Row`（与详情页头部限宽同一个做法）。
+            Row() {
+              ReaderImageItem({
+                image: ri.item,
+                index: ri.index,
+                maxW: this.readerConfig.verticalMaxWidth,
+                onLoaded: (i: number) => { this.onImageLoaded(i); },
+                onRetry: (i: number) => {
+                  this.loadPage(i, i === this.currentPage);
+                }
+              })
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(VerticalAlign.Top)
           }
         })
         .key((_item: ReaderImage, index: number) => `${index}`)
@@ -1600,6 +1654,11 @@ export struct ReaderPage {
     .padding({ left: 16, right: 16, top: 12, bottom: 24 })
   }
 
+  /** 宽屏（lg 及以上）：半模态改居中面板。 */
+  private wideSheet(): boolean {
+    return this.windowSize.width >= 840;
+  }
+
   build() {
     HdsNavDestination() {
       // 外层 Stack：底栏按 Bottom 对齐（只占自身高度）；内层 Stack：顶栏按 Top 对齐。
@@ -1673,10 +1732,16 @@ export struct ReaderPage {
 
         // 底栏：按 Bottom 对齐，只占自身高度（中间区域触摸照常落到图片/列表）。
         if (this.total > 0 && this.chromeShown) {
-          Column() {
-            this.bottomBar()
+          // 宽屏限宽：进度条拉满 1969vp 时拖一格要横跨半屏，拇指/鼠标都要走很远。
+          Row() {
+            Column() {
+              this.bottomBar()
+            }
+            .width('100%')
+            .constraintSize({ maxWidth: ReaderPage.BAR_MAX_W })
           }
           .width('100%')
+          .justifyContent(FlexAlign.Center)
           .onAreaChange((_old: Area, now: Area) => {
             const h: number = Number(now.height);
             if (h !== this.bottomBarH) {
@@ -1770,6 +1835,8 @@ export struct ReaderPage {
     .hideBackButton(true)
     .hideTitleBar(!(this.total > 0 && this.chromeShown), true)
     .bindSheet($$this.showSettings, this.settingsSheet(), {
+        preferType: this.wideSheet() ? SheetType.CENTER : undefined,
+        width: this.wideSheet() ? SHEET_WIDE_W : undefined,
       title: { title: '阅读选项' },
       // 默认挡位是 LARGE（近全屏），这 3 行设置会剩一大片空白（真机 `FIT_CONTENT` 不生效，见 READER_SHEET_H）。
       detents: [READER_SHEET_H],
@@ -1777,6 +1844,10 @@ export struct ReaderPage {
       backgroundColor: sheetBackdrop().backgroundColor,
       systemMaterial: sheetBackdrop().material,
     })
+    // 键盘：2in1/外接键盘用方向键、PageUp/Down、空格翻页（音量键平台层收不到，见 AGENTS #18）。
+    .onKeyEvent((event: KeyEvent): boolean => this.onReaderKey(event))
+    .focusable(true)
+    .defaultFocus(true)
     .onReady((ctx: NavDestinationContext) => {
       this.pageStack = ctx.pathStack;
       // 缓存 Context：之后的系统栏切换可能在 `setTimeout`/promise 里发生，那时 `getUIContext()` 不可用（#26）。

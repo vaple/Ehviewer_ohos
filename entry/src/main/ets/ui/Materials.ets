@@ -101,6 +101,13 @@ export const PAGE_PADDING: number = 16;
  * 推送页（设置/我的/评论/下载/屏蔽）统一限到 840 居中；列表页的工具栏可以更宽，另给 `CONTENT_MAX_W_WIDE`。
  */
 export const CONTENT_MAX_W: number = 840;
+
+/**
+ * 宽屏半模态的显式宽度（vp）。官方 `SheetOptions.preferType` 在窗口 ≥840vp 时默认是「跟手」，
+ * 实测（1969vp 窗口）面板只有 ~360vp 宽、高度不吃 detents（底部 42% 是空白）、离触发按钮 610vp——
+ * 所以宽屏一律显式 `SheetType.CENTER` + 定宽。
+ */
+export const SHEET_WIDE_W: number = 640;
 /** 列表页（含筛选工具栏）的内容最大宽度：比纯文字页宽一档，2 列卡片仍能排得开。 */
 export const CONTENT_MAX_W_WIDE: number = 1000;
 /** 卡片圆角（vp）。 */

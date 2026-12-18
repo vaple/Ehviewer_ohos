@@ -2,7 +2,7 @@ import { common, Want } from '@kit.AbilityKit';
 import { deviceInfo, pasteboard } from '@kit.BasicServicesKit';
 import { i18n } from '@kit.LocalizationKit';
 import { webview } from '@kit.ArkWeb';
-import { AppStorageV2, PersistenceV2, promptAction, SubHeaderV2, SubHeaderV2Title } from '@kit.ArkUI';
+import { AppStorageV2, PersistenceV2, promptAction, SubHeaderV2, SubHeaderV2Title, window } from '@kit.ArkUI';
 import { EhSite, EhUrl } from '../network/EhUrl';
 import { CookieStore } from '../network/CookieStore';
 import { RcpHttpClient } from '../network/RcpHttpClient';
@@ -16,7 +16,7 @@ import { SessionState } from '../state/SessionState';
 import { WindowState } from '../state/WindowState';
 import { DownloadSettings, downloadSettings, clampConcurrency } from '../state/DownloadSettings';
 import { HdsListItemCard, HdsNavDestination, PrefixIcon, SuffixArrow, SuffixBadge, SuffixButton, SuffixSelect, SuffixSwitch } from '@kit.UIDesignKit';
-import { CARD_GAP, CARD_RADIUS, CONTENT_MAX_W, PAGE_PADDING, sheetBackdrop } from './Materials';
+import { CARD_GAP, CARD_RADIUS, CONTENT_MAX_W, PAGE_PADDING, SHEET_WIDE_W, sheetBackdrop } from './Materials';
 import { TITLE_BAR_H } from './NavStyle';
 import { BundleStorage, CacheManager } from '../service/CacheManager';
 import { formatBytes } from '../common/Bytes';
@@ -54,6 +54,9 @@ const THUMB_SIZE_OPTIONS: ThumbSizeOption[] = [
 /** `SuffixSelect` 用的纯文本选项：从 `THUMB_SIZE_OPTIONS` 派生（单一来源，避免文案漂移）。 */
 const THUMB_SIZE_LABELS: string[] = THUMB_SIZE_OPTIONS.map((o: ThumbSizeOption) => o.label);
 
+/** 纵向图片最大宽度选项（下标 → 值 vp；0 = 不限）。 */
+const VERTICAL_WIDTH_VALUES: number[] = [0, 800, 1000, 1200];
+const VERTICAL_WIDTH_LABELS: string[] = ['不限', '800', '1000', '1200'];
 /** 点击翻页区域（下标即 `ReaderSettings.tapZones`：0=关闭 / 1=三段）。 */
 const TAP_ZONE_LABELS: string[] = ['关闭', '三段'];
 /** 显示模式选项（下标即 `DisplaySettings.displayMode`：0 跟随系统 / 1 浅色 / 2 深色）。 */
@@ -139,6 +142,8 @@ export struct SettingsPage {
   private session: SessionState = AppStorageV2.connect(SessionState, () => new SessionState())!;
   /** 系统安全区（顶部避让 = safeTop + 标题栏高 + 16 呼吸）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
+  /** 窗口尺寸（官方 `@Env`，vp）：宽屏半模态改居中面板。 */
+  @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
   /** 下载设置（页级并发；独立持久化 key）。 */
   private dlSettings: DownloadSettings = downloadSettings();
   /** 更新检查结果（持久化；版本号行的红点与副标题读它）。 */
@@ -750,6 +755,11 @@ export struct SettingsPage {
     .height(28)
   }
 
+  /** 宽屏（lg 及以上）：半模态改居中面板。 */
+  private wideSheet(): boolean {
+    return this.windowSize.width >= 840;
+  }
+
   build() {
     HdsNavDestination() {
       if (this.showWeb) {
@@ -920,6 +930,22 @@ export struct SettingsPage {
                 optionSymbol: [],
                 onSelect: (index: number, _text: string) => {
                   this.readerConfig.tapZones = index;
+                }
+              })
+            })
+            // 纵向图片最大宽度：平板宽屏上条漫被拉到整宽会高得没法读（0=不限）。
+            HdsListItemCard({
+              textItem: {
+                primaryText: { text: '纵向图片最大宽度' },
+                secondaryText: { text: this.readerConfig.verticalMaxWidth > 0
+                  ? `${this.readerConfig.verticalMaxWidth}vp，居中显示` : '不限（跟随屏幕宽度）' }
+              },
+              suffixItem: new SuffixSelect({
+                value: VERTICAL_WIDTH_LABELS[VERTICAL_WIDTH_VALUES.indexOf(this.readerConfig.verticalMaxWidth)],
+                optionValues: VERTICAL_WIDTH_LABELS,
+                optionSymbol: [],
+                onSelect: (index: number, _text: string) => {
+                  this.readerConfig.verticalMaxWidth = VERTICAL_WIDTH_VALUES[index];
                 }
               })
             })
@@ -1097,6 +1123,8 @@ export struct SettingsPage {
     .bindToScrollable([this.scroller])
     .onBackPressed(() => this.handleBack())
     .bindSheet($$this.sheetOpen, this.sheetContent(), {
+        preferType: this.wideSheet() ? SheetType.CENTER : undefined,
+        width: this.wideSheet() ? SHEET_WIDE_W : undefined,
       title: { title: this.sheetTitle() },
       // 存储明细只有四行 + 两个按钮：按内容高度贴合；另外两张沿用默认两档（内容更高，能拉大）。
       detents: this.sheetKind === 3 ? [SheetSize.FIT_CONTENT] : [SheetSize.MEDIUM, SheetSize.LARGE],
