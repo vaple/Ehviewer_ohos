@@ -44,7 +44,7 @@ export struct AppShell {
   @Local currentTab: number = 0;
   /** 系统安全区（状态栏 / 手势条，vp；运行时读，不写死机型值）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
-  /** 窗口尺寸（官方 `@Env`，vp）：宽屏半模态改居中面板。 */
+  /** 窗口尺寸（官方 `@Env`，vp）：宽屏半模态改居中面板 + 宽屏侧边导航。 */
   @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
   private tabsController: HdsTabsController = new HdsTabsController();
   /** 上一次记录的安全区日志（只在数值变化时打，避免 `onAreaChange` 刷屏）。 */
@@ -405,9 +405,68 @@ export struct AppShell {
   private wideSheet(): boolean {
     return this.windowSize.width >= 840;
   }
+
+  /**
+   * 宽屏（lg 及以上）：四页签移到左侧竖排导航（官方《底部与侧边导航》）。
+   * **同时要求高度 ≥500vp**：手机横屏也能落进 lg（实测 925×408vp），那种「又宽又矮」的窗口里
+   * 96vp 竖栏 + 三列卡片会把列表压成两行可见——官方也要求横向断点配纵向断点一起用。
+   * 用 500 而不是 600：本机浮窗 897×598vp 是正常平板形态，600 会把它误判成「手机横屏」。
+   */
+  private wideNav(): boolean {
+    return this.windowSize.width >= 840 && this.windowSize.height >= 500;
+  }
+
+  /** 侧边导航的一项（`@Builder` 参数是快照，选中态必须在这里读 `currentTab`）。 */
+  @Builder
+  railItem(index: number, icon: Resource, label: string) {
+    Column({ space: 2 }) {
+      SymbolGlyph(icon)
+        .fontSize(22)
+        .fontColor([this.currentTab === index ? $r('sys.color.brand') : $r('app.color.text_secondary')])
+      Text(label)
+        .fontSize(11)
+        .fontColor(this.currentTab === index ? $r('sys.color.brand') : $r('app.color.text_secondary'))
+    }
+    .width('100%')
+    .height(64)
+    .justifyContent(FlexAlign.Center)
+    .onClick(() => {
+      this.currentTab = index;
+      this.tabsController.changeIndex(index);
+    })
+  }
+
+  /**
+   * 宽屏侧边导航。
+   *
+   * 为什么放在 `HdsNavigation` **外面**（而不是把 `HdsTabs` 竖过来）：`HdsTabs` 的纵向 bar 会把四个页签
+   * 竖向居中（HDS 没暴露顶部对齐开关），而且标题栏是整窗宽的，标题会落在栏底板里被读成「栏标题」。
+   * 放在外面之后 rail 从窗口顶开始、标题栏只覆盖内容列，两侧各自成列。
+   */
+  @Builder
+  navRail() {
+    Column({ space: 2 }) {
+      // 顶部留白与标题栏同高，页签从标题栏下沿开始。
+      Column().height(this.windowState.safeTop + TITLE_BAR_H)
+      this.railItem(0, $r('sys.symbol.flame'), '热门')
+      this.railItem(1, $r('sys.symbol.bell'), '订阅')
+      this.railItem(2, $r('sys.symbol.ranking_fill'), '排行')
+      this.railItem(3, $r('sys.symbol.person'), '我的')
+      Blank()
+    }
+    .width(96)
+    .height('100%')
+    .backgroundColor($r('app.color.bg_primary'))
+    .border({ width: { right: 1 }, color: { right: $r('app.color.divider') } })
+  }
+
   build() {
-    HdsNavigation(this.pageStack) {
-      HdsTabs({ controller: this.tabsController }) {
+    Row() {
+      if (this.wideNav()) {
+        this.navRail()
+      }
+      HdsNavigation(this.pageStack) {
+        HdsTabs({ controller: this.tabsController }) {
         TabContent() {
           DiscoverListPage({ mode: 'popular', pageStack: this.pageStack, scroller: this.scrollerHot })
         }
@@ -425,7 +484,9 @@ export struct AppShell {
         }
         .tabBar(this.tabMine)
       }
-      .barOverlap(true)
+      // 宽屏由侧栏接管导航：隐藏 Tabs 自己的悬浮胶囊（高度 0），手机保持原样。
+      .barHeight(this.wideNav() ? 0 : 48)
+      .barOverlap(!this.wideNav())
       .barPosition(BarPosition.End)
       .vertical(false)
       .barFloatingStyle({
@@ -483,12 +544,9 @@ export struct AppShell {
     // 官方沉浸式：整块导航（标题栏 + 内容区）扩展到系统栏区域，安全区由 HDS/组件自行避让。
     // 不再用 `.padding({top})` 手动推下去（那会留一条平的窗口底色，见 FAQ faqs-arkui-897）。
     .ignoreLayoutSafeArea([LayoutSafeAreaType.SYSTEM], [LayoutSafeAreaEdge.TOP, LayoutSafeAreaEdge.BOTTOM])
-    // 横屏左右挖孔（竖屏恒 0）：根节点统一内缩，页面不用各写一份。
-    .padding({ left: this.windowState.safeLeft, right: this.windowState.safeRight })
-    // 折叠屏展开 / 横竖屏切换后重新量安全区（尺寸变化 → 重读，不写死）。
-    .onAreaChange(() => {
-      this.applySafeArea();
-    })
+    // 与左侧 rail 分宽：导航占剩余空间。
+    .layoutWeight(1)
+    .height('100%')
     // 折叠屏展开不断裂：Auto 会在宽屏进分栏（左 NavBar + 右空 content），强制 Stack 单栏铺满。
     .mode(NavigationMode.Stack)
     .navDestination(this.pageMap)
@@ -515,5 +573,15 @@ export struct AppShell {
       TagDb.bindSettings(this.tagSettings);
       TagDb.ensureLoaded(this.getUIContext().getHostContext() as common.Context);
     })
+    }
+    .width('100%')
+    .height('100%')
+    // 横屏左右挖孔（竖屏恒 0）：根节点统一内缩，页面不用各写一份。
+    .padding({ left: this.windowState.safeLeft, right: this.windowState.safeRight })
+    // 折叠屏展开 / 横竖屏切换后重新量安全区（尺寸变化 → 重读，不写死）。
+    .onAreaChange(() => {
+      this.applySafeArea();
+    })
+    .backgroundColor($r('app.color.bg_primary'))
   }
 }
