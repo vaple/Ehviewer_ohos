@@ -368,6 +368,8 @@ export struct BlockListPage {
         this.reload();
       })
     }
+    // 页面自身铺满背景：限宽列两侧才不会露出导航内容区的系统黑。
+    .backgroundColor($r('app.color.bg_primary'))
     .titleBar({
       avoidLayoutSafeArea: true,
       style: navTitleBarStyle(),

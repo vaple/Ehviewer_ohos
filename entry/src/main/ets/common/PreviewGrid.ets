@@ -1,10 +1,10 @@
 /**
  * 详情页预览网格的列数数学（纯函数，可脱设备单测）。
  *
- * 为什么列数要自己算、而不是交给 `List.lanes`：详情页的 `List` 里**除了预览格还有头部与尾项**，
- * 而 `lanes` 会让**每一个** `ListItem` 都变成一个格子——头部（封面 / 标题 / 标签 / 评论）会被压成
- * 一列宽（真机实测 897vp 窗口下头部只剩 1/4 宽，与预览格并排）。`List` 没有「跨列」能力，
- * `ListItemGroup` 也没有 `lanes`，所以只能：**列表保持单列、行内自己排 N 格**。
+ * 网格容器现在是 `Grid` + `GridLayoutOptions.irregularIndexes=[0]`（头部占满整行、每页一格），
+ * 列数由 `columnsTemplate` 决定，这里只负责「当前内容宽度下放几列」和「页号 → Grid item 索引」。
+ * 仍然不用 `List.lanes`：`lanes` 会把**每个** `ListItem` 都当成一个格子，头部会被压成一列宽
+ * （真机实测 897vp 窗口下头部只剩 1/4 宽）；`List` 也没有跨列能力。
  */
 
 /** 预览格最小宽度（vp）：sm 档 96 → 393vp 手机仍是 3 列（115vp/格，与改造前逐像素一致）。 */
@@ -30,13 +30,7 @@ export function previewColumns(contentW: number, compact: boolean): number {
   return Math.max(PREVIEW_COLUMNS_MIN, Math.min(PREVIEW_COLUMNS_MAX, fit));
 }
 
-/** 页号 → 行号（列数非法时按 1 列处理，调用方仍会 clamp 到总行数）。 */
-export function rowOfPage(page: number, columns: number): number {
-  const cols: number = columns > 0 ? columns : 1;
-  return Math.floor(Math.max(0, page) / cols);
-}
-
-/** 页号 → 该行在 `List` 里的 item 索引（第 0 项是头部，所以要 +1）。 */
-export function itemIndexOfPage(page: number, columns: number): number {
-  return rowOfPage(page, columns) + 1;
+/** 页号 → 该页在 `Grid` 里的 item 索引（第 0 项是头部，所以 +1）。 */
+export function itemIndexOfPage(page: number): number {
+  return Math.max(0, page) + 1;
 }

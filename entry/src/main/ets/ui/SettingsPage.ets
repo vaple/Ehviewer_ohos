@@ -1123,6 +1123,8 @@ export struct SettingsPage {
       }
     }
     .titleBar({ avoidLayoutSafeArea: true, style: navTitleBarStyle(), content: { title: { mainTitle: '设置' } } })
+    // 页面自身铺满背景：限宽列两侧才不会露出导航内容区的系统黑（见 `docs/superpowers/backlog.md` 的背景条目）。
+    .backgroundColor($r('app.color.bg_primary'))
     .bindToScrollable([this.scroller])
     .onBackPressed(() => this.handleBack())
     .bindSheet($$this.sheetOpen, this.sheetContent(), {

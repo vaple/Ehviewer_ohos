@@ -3,7 +3,7 @@ import { pasteboard } from '@kit.BasicServicesKit';
 import { systemShare } from '@kit.ShareKit';
 import { uniformTypeDescriptor } from '@kit.ArkData';
 import { image } from '@kit.ImageKit';
-import { PersistenceV2, promptAction, ChipV2, ChipV2Label, ChipV2Options, ChipV2Size, ColorMetrics, LengthMetrics, SymbolGlyphModifier, SubHeaderV2, SubHeaderV2Title, uiObserver } from '@kit.ArkUI';
+import { PersistenceV2, promptAction, ChipV2, ChipV2Label, ChipV2Options, ChipV2Size, ColorMetrics, LengthMetrics, SymbolGlyphModifier, SubHeaderV2, SubHeaderV2Title, uiObserver, window } from '@kit.ArkUI';
 import { EhSite, EhUrl } from '../network/EhUrl';
 import { CookieStore } from '../network/CookieStore';
 import { RcpHttpClient } from '../network/RcpHttpClient';
@@ -27,7 +27,7 @@ import { qualifyTag, exactTagQuery } from '../search/SearchQuery';
 import { DbHelper } from '../db/DbHelper';
 import { FavCatSheet, FavCatOption } from './FavCatSheet';
 import { PreviewGridCell } from './PreviewGridCell';
-import { PreviewGridSource, PreviewRow } from './PreviewGridSource';
+import { PreviewGridSource } from './PreviewGridSource';
 import { itemIndexOfPage, previewColumns } from '../common/PreviewGrid';
 import { PreviewSpriteCache } from '../service/PreviewSpriteCache';
 import { PreviewChunk, PreviewChunkStore } from '../service/PreviewChunkStore';
@@ -111,13 +111,24 @@ export struct GalleryDetailPage {
    * 也不能用 `List.lanes`——头部/尾项会被当成格子排进同一行（见 `common/PreviewGrid`）。
    */
   private gridSource: PreviewGridSource = new PreviewGridSource();
+  /**
+   * 网格布局选项：第 0 项（头部）占满整行，其余一项一页。
+   * `irregularIndexes` 只列「哪几项不规则」（头部恒为 0），具体跨度由回调按当前列数返回。
+   */
+  private gridLayout: GridLayoutOptions = {
+    regularSize: [1, 1],
+    irregularIndexes: [0],
+    onGetIrregularSizeByIndex: (_index: number): [number, number] => {
+      return [1, this.previewColumns];
+    }
+  };
   /** 预览网格总页数：`pages` 与首块自带的最大页码取大（`Length` 解析失败时首块仍能显示）。 */
   private previewPages: number = 0;
   /** 占位宽高比（取自首块首格；骨架与未取到的格子共用，避免数据到达时行高跳动）。 */
   private placeholderAspect: number = DEFAULT_PREVIEW_ASPECT;
   /** 最近一次上报的可视行范围（取块与停稳兜底都用它；`-1` = 还没滚动过）。 */
-  private visibleRowStart: number = -1;
-  private visibleRowEnd: number = -1;
+  private visiblePageStart: number = -1;
+  private visiblePageEnd: number = -1;
   /** 当前列数（随容器宽度/断点变化；`@Local` 因为要驱动重排与取块）。 */
   @Local previewColumns: number = 3;
   /** 列表内容区宽度（vp，`onAreaChange` 读；列数由它算，不按机型写死）。 */
@@ -456,7 +467,7 @@ export struct GalleryDetailPage {
     this.previewPages = Math.max(this.pages, lastPage + 1);
     this.placeholderAspect = cells.length > 0 && cells[0].h > 0
       ? cells[0].w / cells[0].h : DEFAULT_PREVIEW_ASPECT;
-    this.gridSource.reset(this.previewPages, this.previewColumns);
+    this.gridSource.reset(this.previewPages);
     this.gridSource.apply(cells);
     // 详情自带的预览就是第 0 块：先塞进共享块缓存，跳页条带默认从第 1 页打开时不再重下一遍。
     PreviewChunkStore.instance.reset(this.gid);
@@ -523,29 +534,26 @@ export struct GalleryDetailPage {
     this.cancelSettle();
     this.settleTimer = setTimeout(() => {
       this.settleTimer = -1;
-      this.requestRows(this.visibleRowStart, this.visibleRowEnd + 1);
+      this.requestPages(this.visiblePageStart, this.visiblePageEnd + 1);
     }, PREVIEW_SETTLE_MS);
   }
 
   /**
-   * 取这些预览行覆盖的块（尾部再往后多取 `PREFETCH_PAGES` 页 ≈ 一个站点块，跨块不空窗）。
-   * 行→页用当前列数；页→块用 `chunkOfPage`；同块由 `PreviewChunkStore` 单飞去重。
+   * 取这些预览页覆盖的块（尾部再往后多取 `PREFETCH_PAGES` 页 ≈ 一个站点块，跨块不空窗）。
+   * 页→块用 `chunkOfPage`；同块由 `PreviewChunkStore` 单飞去重。
    * 调用点：`onScrollIndex`（可视窗一变就取，可见优先）与停稳兜底（重试/补漏）。
    */
-  private requestRows(firstRow: number, lastRow: number): void {
-    if (this.data === null || this.previewPages <= 0 || this.gridSource.totalCount() <= 0) {
+  private requestPages(firstPage: number, lastPage: number): void {
+    if (this.data === null || this.previewPages <= 0 || this.gridSource.pageCount() <= 0) {
       return;
     }
-    const cols: number = this.gridSource.columns;
-    const rows: number = this.gridSource.totalCount();
-    const from: number = Math.max(0, Math.min(firstRow, lastRow));
-    const to: number = Math.min(rows - 1, Math.max(firstRow, lastRow));
+    const from: number = Math.max(0, Math.min(firstPage, lastPage));
+    const to: number = Math.min(this.previewPages - 1,
+      Math.max(firstPage, lastPage) + PREFETCH_PAGES);
     if (from > to) {
       return;
     }
-    const firstPage: number = from * cols;
-    const lastPage: number = Math.min((to + 1) * cols - 1 + PREFETCH_PAGES, this.previewPages - 1);
-    for (let chunk = chunkOfPage(firstPage); chunk <= chunkOfPage(lastPage); chunk++) {
+    for (let chunk = chunkOfPage(from); chunk <= chunkOfPage(to); chunk++) {
       this.ensureChunk(chunk);
     }
   }
@@ -665,12 +673,11 @@ export struct GalleryDetailPage {
 
   /** 把某页所在行对齐到视口中间（无动画；列数用当前值）。 */
   private alignToPage(page: number): void {
-    if (this.data === null || this.gridSource.totalCount() <= 0) {
+    if (this.data === null || this.gridSource.pageCount() <= 0) {
       return;
     }
-    const cols: number = this.gridSource.columns;
-    const lastPage: number = this.gridSource.totalCount() * cols - 1;
-    const item: number = itemIndexOfPage(Math.max(0, Math.min(page, lastPage)), cols);
+    const lastPage: number = this.gridSource.pageCount() - 1;
+    const item: number = itemIndexOfPage(Math.max(0, Math.min(page, lastPage)));
     this.scroller.scrollToIndex(item, false, ScrollAlign.CENTER);
   }
 
@@ -1120,60 +1127,40 @@ export struct GalleryDetailPage {
   }
 
   /**
-   * 一行预览（`previewColumns` 格等宽）。格子自己从「页码占位」切成真图；取块由 `onScrollIndex` 的可视行驱动。
-   * 行数固定（`gridSource`），所以滚动范围稳定，未取到的页只是灰格，不会把列表越滚越长。
+   * 一个预览格（`Grid` 的一项）。格子自己从「页码占位」切成真图；取块由 `onScrollIndex` 的可视页驱动。
+   * 页数固定（`gridSource`），所以滚动范围稳定，未取到的页只是灰格，不会把列表越滚越长。
    */
   @Builder
-  previewRow(row: PreviewRow) {
-    Row({ space: GRID_GAP }) {
-      Repeat(row.cells)
-        .each((ri: RepeatItem<PreviewCell>) => {
-          Column() {
-            PreviewGridCell({
-              cell: ri.item,
-              aspect: this.placeholderAspect,
-              spriteOf: (c: PreviewCell) => this.spriteFor(c, this.gid)
-            })
-          }
-          .layoutWeight(1)
-          .onClick(() => {
-            this.openReader(ri.item.page);
-          })
-        })
-        .key((cell: PreviewCell) => `${cell.page}`)
+  previewCell(cell: PreviewCell) {
+    Column() {
+      PreviewGridCell({
+        cell: cell,
+        aspect: this.placeholderAspect,
+        spriteOf: (c: PreviewCell) => this.spriteFor(c, this.gid)
+      })
     }
     .width('100%')
-    .alignItems(VerticalAlign.Top)
+    .onClick(() => {
+      this.openReader(cell.page);
+    })
   }
 
   /**
-   * 列数跟随容器宽度：窗口拖动 / 折叠态 / 分屏变化时重排行（`@Env` 断点只决定「最小格宽」档位）。
-   * 换列数会让行索引失真，所以重建后把原来第一行对应的页滚回可视区，用户不会「跳回顶部」。
+   * 列数跟随容器宽度：窗口拖动 / 折叠态 / 分屏变化时只改 `columnsTemplate`——数据源是「一页一项」，
+   * 不需要重建，滚动位置也不会因为换列数而失真（旧实现要重建行并滚回原位）。
    */
   private syncColumns(contentW: number): void {
     this.listContentW = contentW;
     const compact: boolean = this.windowBreakpoint.widthBreakpoint === WidthBreakpoint.WIDTH_XS
       || this.windowBreakpoint.widthBreakpoint === WidthBreakpoint.WIDTH_SM;
     const cols: number = previewColumns(contentW, compact);
-    // 详情还没回来时也要记下列数：`onAreaChange` 在页面首次布局只来一次，
-    // 若这里早退，等 `setPreviews` 建网格时就只能落回默认 3 列（宽屏上表现为「平板仍是 3 列」）。
-    this.previewColumns = cols;
-    if (this.previewPages <= 0) {
+    if (cols === this.previewColumns) {
       return;
     }
-    if (cols === this.gridSource.columns) {
-      return;
-    }
-    const keepPage: number = this.visibleRowStart >= 0 ? this.visibleRowStart * this.gridSource.columns : 0;
+    // 详情还没回来时也要记下列数（`onAreaChange` 首次布局只来一次）。
     this.previewColumns = cols;
-    this.gridSource.reset(this.previewPages, cols);
-    this.reapplyCachedChunks();
-    // 重建后行号全变：滚回「原来第一行那一页」所在的新行（无动画，避免拖动窗口时晃）。
-    const lastPage: number = this.previewPages - 1;
-    const item: number = itemIndexOfPage(Math.max(0, Math.min(keepPage, lastPage)), cols);
-    this.scroller.scrollToIndex(item, false, ScrollAlign.START);
-    this.visibleRowStart = -1;
-    this.visibleRowEnd = -1;
+    this.visiblePageStart = -1;
+    this.visiblePageEnd = -1;
   }
 
   /** 换列数后立刻把内存里已有的块重新贴回新行（`ensure` 命中缓存、不发请求）。 */
@@ -1186,6 +1173,229 @@ export struct GalleryDetailPage {
         this.gridSource.apply(peeked.cells);
       }
     }
+  }
+
+  /** 头部封面行：封面（共享元素）+ 分类/标题/上传者/页数。 */
+  @Builder
+  headCover() {
+  Row({ space: 12 }) {
+    // 封面容器：共享元素绑定处（与列表缩略图同 id；转场同步容器圆角）。
+    Column() {
+      if (this.thumb.length > 0) {
+        Image(this.thumb)
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+      }
+    }
+    .width(120)
+    .height(160)
+    .borderRadius(8)
+    .clip(true)
+    .backgroundColor($r('app.color.bg_primary'))
+    .geometryTransition(galleryGeometryId(this.gid))
+    .transition(TransitionEffect.OPACITY)
+    Column({ space: 4 }) {
+      Text(catLabel(this.category))
+        .fontSize(11)
+        .fontColor(Color.White)
+        .backgroundColor(catColor(this.category))
+        .borderRadius(4)
+        .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+        .alignSelf(ItemAlign.Start)
+      Text(this.title.length > 0 ? this.title : `gid ${this.gid}`)
+        .fontSize(18)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .width('100%')
+      Row({ space: 8 }) {
+        Text(this.uploader)
+          .fontSize(13)
+          .fontColor($r('app.color.text_secondary'))
+          .layoutWeight(1)
+          .onClick(() => {
+            if (this.uploader.length === 0) {
+              return;
+            }
+            // 上传者不再是一种搜索模式：它就是一条 `uploader:"…"` 条件，进搜索页后是普通 chip。
+            const param: SearchParam = {
+              query: `uploader:"${this.uploader}"`,
+              kind: 'keyword'
+            };
+            this.pageStack?.pushPathByName('搜索', param);
+          })
+        SymbolGlyph($r('sys.symbol.eye_slash'))
+          .fontSize(16)
+          .fontColor([$r('app.color.text_secondary')])
+          .width(TOUCH_MIN)
+          .height(TOUCH_MIN)
+          .padding(6)
+          .onClick(() => {
+            this.confirmBlock(`uploader:${this.uploader}`, this.uploader, '上传者');
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      if (this.pages > 0) {
+        // 页数沿站点惯例写 `9P`（与阅读器底栏 `X / N` 的页码语汇一致，不占一行中文）。
+        Text(`${this.pages}P`)
+          .fontSize(13)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+      }
+    }
+    .layoutWeight(1)
+    .alignItems(HorizontalAlign.Start)
+  }
+  .width('100%')
+  .padding(12)
+  .backgroundColor($r('app.color.bg_secondary'))
+  .borderRadius(CARD_RADIUS)
+  }
+
+  /** 头部评分卡：我的评分 + 平均分，以及页面级提示（评分失败等）。 */
+  @Builder
+  headRating() {
+  Row({ space: 8 }) {
+    // 单组星：显示「我的评分（未打分则平均分）」；程序化赋值回调值 == 显示值 → 忽略（不误打分）。
+    Rating({ rating: this.displayRating, indicator: false })
+      .stars(5)
+      .stepSize(0.5)
+      .onChange((value: number) => {
+        if (shouldSubmitRating(this.displayRating, value)) {
+          this.submitRating(value);
+        }
+      })
+      .enabled(!this.ratingBusy)
+    Column({ space: 2 }) {
+      Text(this.ratingBusy ? '提交中…' : (this.myRating > 0 ? `我的 ★${this.myRating}` : '点星评分'))
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+      if (this.ratingCount > 0) {
+        Text(`平均 ★${this.rating.toFixed(2)} · ${this.ratingCount} 票`)
+          .fontSize(12)
+          .fontColor($r('app.color.text_secondary'))
+          .width('100%')
+      }
+    }
+    .layoutWeight(1)
+    .alignItems(HorizontalAlign.Start)
+  }
+  .width('100%')
+  .padding(12)
+  .alignItems(VerticalAlign.Center)
+  .backgroundColor($r('app.color.bg_secondary'))
+  .borderRadius(CARD_RADIUS)
+  // 页面级提示（评分失败 / 登录后才能评分）：跟在评分卡下面，用户点完就在眼前。
+  if (this.message.length > 0) {
+    Text(this.message)
+      .fontSize(12)
+      .fontColor($r('app.color.text_secondary'))
+      .width('100%')
+  }
+  }
+
+  /** 头部标签卡：按命名空间分组。 */
+  @Builder
+  headTags() {
+  Column() {
+    Repeat(this.tagGroups)
+      .each((ri: RepeatItem<TagGroup>) => {
+        Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
+          NsLabel({ ns: ri.item.namespace })
+          Repeat(ri.item.tags)
+            .each((ti: RepeatItem<string>) => {
+              TagChip({
+                ns: ri.item.namespace, tag: ti.item,
+                onSearch: (ns: string, tag: string) => {
+                  this.openTagSearch(ns, tag);
+                },
+                onExcludeSearch: (ns: string, tag: string) => {
+                  this.openTagExcludeSearch(ns, tag);
+                },
+                onCopy: (ns: string, tag: string) => {
+                  this.copyTagText(tagQueryOf(ns, tag));
+                },
+                onBlock: (ns: string, tag: string) => {
+                  const tagQuery: string = tagQueryOf(ns, tag);
+                  this.confirmBlock(tagQuery, tagQuery, '标签');
+                },
+                onExplain: (ns: string, tag: string) => {
+                  this.openExplainSheet(ns, tag);
+                }
+              })
+            })
+            .key((tag: string, index: number) => `${index}:${tag}`)
+        }
+        .width('100%')
+      })
+      .key((group: TagGroup) => group.namespace)
+  }
+  .width('100%')
+  .padding(8)
+  .backgroundColor($r('app.color.bg_secondary'))
+  .borderRadius(CARD_RADIUS)
+  }
+
+  /** 头部评论区：分区标题 + 前 3 条 + 「查看全部」。 */
+  @Builder
+  headComments() {
+  Column() {
+    SubHeaderV2({ title: new SubHeaderV2Title({ primaryTitle: '评论' }) })
+  }
+  .width('calc(100% + 32vp)')
+  if (this.comments.length === 0) {
+    Text('暂无评论')
+      .fontSize(12)
+      .fontColor($r('app.color.text_secondary'))
+      .width('100%')
+  } else {
+    Repeat(this.comments.slice(0, 3))
+      .each((ri: RepeatItem<GalleryComment>) => {
+        Column({ space: 2 }) {
+          // 分数只染数字：整行染色会让长用户名也跟着变色，读起来反而更乱。
+          Text() {
+            Span(`${ri.item.user} · ${commentDateText(ri.item.time)}`)
+              .fontColor($r('app.color.text_secondary'))
+            Span(ri.item.score !== undefined ? ` · ${commentScoreText(ri.item.score)}` : '')
+              .fontColor(commentScoreColor(ri.item.score))
+          }
+          .fontSize(12)
+          .width('100%')
+          Text(ri.item.text)
+            .fontSize(13)
+            .fontColor($r('app.color.text_primary'))
+            .width('100%')
+            // 宽屏右栏很宽：正文限到 720vp，一行字数才回到可读范围。
+            .constraintSize({ maxWidth: 720 })
+        }
+        .width('100%')
+        .padding({ top: 6, bottom: 6 })
+      })
+      .key((comment: GalleryComment) => `${comment.id}`)
+  }
+  Row() {
+    Text(this.comments.length > 0
+      ? `${this.comments.length} 条评论 · 查看全部` : '去评论')
+      .fontSize(13)
+      .fontColor($r('sys.color.brand'))
+      .layoutWeight(1)
+  }
+  .width('100%')
+  .padding({ top: 4, bottom: 4 })
+  .onClick(() => {
+    const param: DetailParam = { gid: this.gid, token: this.token };
+    this.pageStack?.pushPathByName('评论', param);
+  })
+  }
+
+  /** 窗口尺寸（官方 `@Env`，vp）：宽屏头部两栏用。 */
+  @Env(SystemProperties.WINDOW_SIZE) windowSize: window.SizeInVP;
+
+  /** 宽屏（窗口 ≥1200vp）：头部左右两栏（左评分+标签、右评论），与预览网格同宽。 */
+  private wideHeader(): boolean {
+    return this.windowSize.width >= 1200;
   }
 
   /** 宽屏（lg/xl）：半模态改居中面板。 */
@@ -1203,10 +1413,11 @@ export struct GalleryDetailPage {
   build() {
     HdsNavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
-      List({ space: GRID_GAP, scroller: this.scroller }) {
-        // 头部（封面 / 评分 / 标签 / 评论 / 「预览」标题）作为一个 ListItem：
-        // 预览网格必须是列表自己的行，不能再嵌同向可滚动组件（见 `gridSource` 注释）。
-        ListItem() {
+      // 网格用 `Grid` + `GridLayoutOptions.irregularIndexes=[0]`：头部占满整行（官方「跨行跨列」写法），
+      // 其余一项一页，列数由 `columnsTemplate` 决定——不用再手工把 N 页拼成一行。
+      Grid(this.scroller, this.gridLayout) {
+        // 头部（封面 / 评分 / 标签 / 评论 / 「预览」标题）：Grid 第 0 项，跨整行。
+        GridItem() {
         // 宽屏限宽要居中：`ListItem` 横向是 Start 对齐，只给 maxWidth 会贴左（实测 x=311）。
         Row() {
         Column({ space: 10 }) {
@@ -1215,79 +1426,9 @@ export struct GalleryDetailPage {
           if (this.title.length === 0 && this.thumb.length === 0) {
             this.headerSkeleton()
           } else {
-          Row({ space: 12 }) {
-            // 封面容器：共享元素绑定处（与列表缩略图同 id；转场同步容器圆角）。
-            Column() {
-              if (this.thumb.length > 0) {
-                Image(this.thumb)
-                  .width('100%')
-                  .height('100%')
-                  .objectFit(ImageFit.Cover)
-              }
-            }
-            .width(120)
-            .height(160)
-            .borderRadius(8)
-            .clip(true)
-            .backgroundColor($r('app.color.bg_primary'))
-            .geometryTransition(galleryGeometryId(this.gid))
-            .transition(TransitionEffect.OPACITY)
-            Column({ space: 4 }) {
-              Text(catLabel(this.category))
-                .fontSize(11)
-                .fontColor(Color.White)
-                .backgroundColor(catColor(this.category))
-                .borderRadius(4)
-                .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-                .alignSelf(ItemAlign.Start)
-              Text(this.title.length > 0 ? this.title : `gid ${this.gid}`)
-                .fontSize(18)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('app.color.text_primary'))
-                .width('100%')
-              Row({ space: 8 }) {
-                Text(this.uploader)
-                  .fontSize(13)
-                  .fontColor($r('app.color.text_secondary'))
-                  .layoutWeight(1)
-                  .onClick(() => {
-                    if (this.uploader.length === 0) {
-                      return;
-                    }
-                    // 上传者不再是一种搜索模式：它就是一条 `uploader:"…"` 条件，进搜索页后是普通 chip。
-                    const param: SearchParam = {
-                      query: `uploader:"${this.uploader}"`,
-                      kind: 'keyword'
-                    };
-                    this.pageStack?.pushPathByName('搜索', param);
-                  })
-                SymbolGlyph($r('sys.symbol.eye_slash'))
-                  .fontSize(16)
-                  .fontColor([$r('app.color.text_secondary')])
-                  .width(TOUCH_MIN)
-                  .height(TOUCH_MIN)
-                  .padding(6)
-                  .onClick(() => {
-                    this.confirmBlock(`uploader:${this.uploader}`, this.uploader, '上传者');
-                  })
-              }
-              .width('100%')
-              .alignItems(VerticalAlign.Center)
-              if (this.pages > 0) {
-                // 页数沿站点惯例写 `9P`（与阅读器底栏 `X / N` 的页码语汇一致，不占一行中文）。
-                Text(`${this.pages}P`)
-                  .fontSize(13)
-                  .fontColor($r('app.color.text_secondary'))
-                  .width('100%')
-              }
-            }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
+          if (!this.wideHeader()) {
+            this.headCover()
           }
-          .width('100%')
-          .padding(12)
-          .backgroundColor($r('app.color.bg_secondary'))
-          .borderRadius(CARD_RADIUS)
           }
           if (this.data === null) {
             // 骨架/错误 → 真实内容：官方透明度过渡，避免整块硬切（与筛选面板同一手感）。
@@ -1301,128 +1442,30 @@ export struct GalleryDetailPage {
             .width('100%')
             .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut }))
           } else {
-          Row({ space: 8 }) {
-            // 单组星：显示「我的评分（未打分则平均分）」；程序化赋值回调值 == 显示值 → 忽略（不误打分）。
-            Rating({ rating: this.displayRating, indicator: false })
-              .stars(5)
-              .stepSize(0.5)
-              .onChange((value: number) => {
-                if (shouldSubmitRating(this.displayRating, value)) {
-                  this.submitRating(value);
-                }
-              })
-              .enabled(!this.ratingBusy)
-            Column({ space: 2 }) {
-              Text(this.ratingBusy ? '提交中…' : (this.myRating > 0 ? `我的 ★${this.myRating}` : '点星评分'))
-                .fontSize(12)
-                .fontColor($r('app.color.text_secondary'))
-                .width('100%')
-              if (this.ratingCount > 0) {
-                Text(`平均 ★${this.rating.toFixed(2)} · ${this.ratingCount} 票`)
-                  .fontSize(12)
-                  .fontColor($r('app.color.text_secondary'))
-                  .width('100%')
+          if (this.wideHeader()) {
+            // 宽屏：左侧「评分 + 标签」、右侧「评论」并排；封面行在上方通栏。
+            Row({ space: 16 }) {
+              Column({ space: 10 }) {
+                this.headCover()
+                this.headRating()
+                this.headTags()
               }
+              .layoutWeight(4)
+              Column({ space: 10 }) {
+                this.headComments()
+              }
+              .layoutWeight(6)
             }
-            .layoutWeight(1)
-            .alignItems(HorizontalAlign.Start)
-          }
-          .width('100%')
-          .padding(12)
-          .alignItems(VerticalAlign.Center)
-          .backgroundColor($r('app.color.bg_secondary'))
-          .borderRadius(CARD_RADIUS)
-          // 页面级提示（评分失败 / 登录后才能评分）：跟在评分卡下面，用户点完就在眼前。
-          if (this.message.length > 0) {
-            Text(this.message)
-              .fontSize(12)
-              .fontColor($r('app.color.text_secondary'))
-              .width('100%')
-          }
-          // 标签卡：官方 ChipV2 芯片分组（点按搜索 / 长按菜单语义不变）。
-          Column() {
-            Repeat(this.tagGroups)
-              .each((ri: RepeatItem<TagGroup>) => {
-                Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center }) {
-                  NsLabel({ ns: ri.item.namespace })
-                  Repeat(ri.item.tags)
-                    .each((ti: RepeatItem<string>) => {
-                      TagChip({
-                        ns: ri.item.namespace, tag: ti.item,
-                        onSearch: (ns: string, tag: string) => {
-                          this.openTagSearch(ns, tag);
-                        },
-                        onExcludeSearch: (ns: string, tag: string) => {
-                          this.openTagExcludeSearch(ns, tag);
-                        },
-                        onCopy: (ns: string, tag: string) => {
-                          this.copyTagText(tagQueryOf(ns, tag));
-                        },
-                        onBlock: (ns: string, tag: string) => {
-                          const tagQuery: string = tagQueryOf(ns, tag);
-                          this.confirmBlock(tagQuery, tagQuery, '标签');
-                        },
-                        onExplain: (ns: string, tag: string) => {
-                          this.openExplainSheet(ns, tag);
-                        }
-                      })
-                    })
-                    .key((tag: string, index: number) => `${index}:${tag}`)
-                }
-                .width('100%')
-              })
-              .key((group: TagGroup) => group.namespace)
-          }
-          .width('100%')
-          .padding(8)
-          .backgroundColor($r('app.color.bg_secondary'))
-          .borderRadius(CARD_RADIUS)
-          // 官方分区标题（排版基准 + 读屏标题语义）。它自带 16vp 左右内缩，外层补 32vp 抵消，标题才能和卡片同一条左边线。
-          Column() {
-            SubHeaderV2({ title: new SubHeaderV2Title({ primaryTitle: '评论' }) })
-          }
-          .width('calc(100% + 32vp)')
-          if (this.comments.length === 0) {
-            Text('暂无评论')
-              .fontSize(12)
-              .fontColor($r('app.color.text_secondary'))
-              .width('100%')
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
           } else {
-            Repeat(this.comments.slice(0, 3))
-              .each((ri: RepeatItem<GalleryComment>) => {
-                Column({ space: 2 }) {
-                  // 分数只染数字：整行染色会让长用户名也跟着变色，读起来反而更乱。
-                  Text() {
-                    Span(`${ri.item.user} · ${commentDateText(ri.item.time)}`)
-                      .fontColor($r('app.color.text_secondary'))
-                    Span(ri.item.score !== undefined ? ` · ${commentScoreText(ri.item.score)}` : '')
-                      .fontColor(commentScoreColor(ri.item.score))
-                  }
-                  .fontSize(12)
-                  .width('100%')
-                  Text(ri.item.text)
-                    .fontSize(13)
-                    .fontColor($r('app.color.text_primary'))
-                    .width('100%')
-                }
-                .width('100%')
-                .padding({ top: 6, bottom: 6 })
-              })
-              .key((comment: GalleryComment) => `${comment.id}`)
+            Column({ space: 10 }) {
+              this.headRating()
+              this.headTags()
+              this.headComments()
+            }
+            .width('100%')
           }
-          Row() {
-            Text(this.comments.length > 0
-              ? `${this.comments.length} 条评论 · 查看全部` : '去评论')
-              .fontSize(13)
-              .fontColor($r('sys.color.brand'))
-              .layoutWeight(1)
-          }
-          .width('100%')
-          .padding({ top: 4, bottom: 4 })
-          .onClick(() => {
-            const param: DetailParam = { gid: this.gid, token: this.token };
-            this.pageStack?.pushPathByName('评论', param);
-          })
           // 阅读入口移到屏幕底部的动作条（滚动时收起/回来），内容区不再单占一张卡。
           Column() {
             SubHeaderV2({ title: new SubHeaderV2Title({ primaryTitle: '预览' }) })
@@ -1434,33 +1477,36 @@ export struct GalleryDetailPage {
         // 宽屏限宽（官方「缩进布局」）：封面/标题/标签/评论限到 840 居中；
         // 预览网格不跟着限（宽屏要更多列），所以只包头部这一段。
         .layoutWeight(1)
-        .constraintSize({ maxWidth: CONTENT_MAX_W })
+        .constraintSize({ maxWidth: this.wideHeader() ? '100%' : CONTENT_MAX_W })
         .padding({ top: PAGE_PADDING })
         }
         .width('100%')
         .justifyContent(FlexAlign.Center)
         }
-        LazyForEach(this.gridSource, (row: PreviewRow) => {
-          ListItem() {
-            this.previewRow(row)
+        LazyForEach(this.gridSource, (cell: PreviewCell) => {
+          GridItem() {
+            this.previewCell(cell)
           }
-          // 稳定 id 供真机验证/无障碍定位（行首页号）；不影响布局与手势。
-          .id(`preview-row-${row.cells[0].page}`)
-        }, (row: PreviewRow, index: number) => `${this.gridSource.generation}:${index}`)
-        // 尾项：底部安全区（动作条背板不会压住最后一行预览）。
-        ListItem() {
-          Column()
-            .width('100%')
-            .padding({ bottom: PAGE_PADDING + ACTION_BAR_H + ACTION_BAR_MARGIN + this.windowState.safeBottom })
-        }
+          // 稳定 id 供真机验证/无障碍定位（页码）；不影响布局与手势。
+          .id(`preview-cell-${cell.page}`)
+        }, (cell: PreviewCell, index: number) => `${this.gridSource.generation}:${index}`)
       }
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.bg_primary'))
       .cachedCount(4)
-      // 左右留白放在 List 上（头部 / 尾项自己的左右 padding 相应去掉），
-      // 行内单元格按容器剩余宽度均分（`previewRow` 的 layoutWeight）。
-      .padding({ left: PAGE_PADDING, right: PAGE_PADDING })
+      // 列数：`repeat(n, 1fr)`；头部靠 irregular 占满整行（见 `gridLayout`）。
+      .columnsTemplate(`repeat(${this.previewColumns}, 1fr)`)
+      .rowsGap(GRID_GAP)
+      .columnsGap(GRID_GAP)
+      // 左右留白放在 Grid 上（头部自己的左右 padding 相应去掉）。
+      // 底部留白用 padding 而不是「尾项」：`Grid` 没有 `contentEndOffset`，padding 之外的区域不可滚动，
+      // 最后一页自然停在动作条上方（动作条是叠在上层的 `HdsActionBar`）。
+      .padding({
+        left: PAGE_PADDING,
+        right: PAGE_PADDING,
+        bottom: PAGE_PADDING + ACTION_BAR_H + ACTION_BAR_MARGIN + this.windowState.safeBottom
+      })
       // 列数跟着列表**内容区**宽度走（不是窗口宽度：系统分栏/自由窗口下两者不同）。
       .onAreaChange((_old: Area, now: Area) => {
         const w: number = Number(now.width);
@@ -1469,11 +1515,11 @@ export struct GalleryDetailPage {
         }
       })
       .onScrollIndex((start: number, end: number) => {
-        // List 第 0 项是头部、最后一项是尾项 → 预览行 = item 索引 - 1。
+        // Grid 第 0 项是头部 → 预览页 = item 索引 - 1（头部可见时首页记 0）。
         // 可视窗一变就取（可见优先）：块按 20 页去重，所以一次长滑 = 每跨一块 1 条请求。
-        this.visibleRowStart = start - 1;
-        this.visibleRowEnd = end - 1;
-        this.requestRows(this.visibleRowStart, this.visibleRowEnd + 1);
+        this.visiblePageStart = Math.max(0, start - 1);
+        this.visiblePageEnd = Math.max(0, end - 1);
+        this.requestPages(this.visiblePageStart, this.visiblePageEnd + 1);
       })
       .onScrollStart(() => {
         // 新手势开始：上一轮还没触发的停稳取块作废；跳页的第二段校正也让位给用户。

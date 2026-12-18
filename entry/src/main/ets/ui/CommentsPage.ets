@@ -222,6 +222,8 @@ export struct CommentsPage {
         }
       })
     }
+    // 页面自身铺满背景：限宽列两侧才不会露出导航内容区的系统黑。
+    .backgroundColor($r('app.color.bg_primary'))
     .titleBar({ avoidLayoutSafeArea: true, style: navTitleBarStyle(), content: { title: { mainTitle: '评论' } } })
     .bindToScrollable([this.scroller])
     .onReady((ctx: NavDestinationContext) => {

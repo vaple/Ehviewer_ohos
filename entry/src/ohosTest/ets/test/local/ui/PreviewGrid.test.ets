@@ -1,7 +1,7 @@
 import { describe, it, expect } from '@ohos/hypium';
-import { itemIndexOfPage, previewColumns, rowOfPage } from '../../../../../main/ets/common/PreviewGrid';
+import { itemIndexOfPage, previewColumns } from '../../../../../main/ets/common/PreviewGrid';
 
-/** 预览网格列数数学：手机 3 列不变、平板按容器宽度 4–10 列、上下限夹紧。 */
+/** 预览网格列数数学：手机 3 列不变、平板按容器宽度 4–10 列、上下限夹紧；页号直接映射 Grid item。 */
 export default function previewGridTest() {
   describe('PreviewGrid', () => {
     it('phone_stays_three_columns', 0, () => {
@@ -23,19 +23,11 @@ export default function previewGridTest() {
       expect(previewColumns(100000, false)).assertEqual(10);
     });
 
-    it('row_of_page_groups_by_columns', 0, () => {
-      expect(rowOfPage(0, 3)).assertEqual(0);
-      expect(rowOfPage(2, 3)).assertEqual(0);
-      expect(rowOfPage(3, 3)).assertEqual(1);
-      expect(rowOfPage(999, 3)).assertEqual(333);
-      expect(rowOfPage(5, 0)).assertEqual(5);
-    });
-
     it('item_index_skips_header_item', 0, () => {
-      // List 第 0 项是头部，所以页 0 落在 item 1。
-      expect(itemIndexOfPage(0, 3)).assertEqual(1);
-      expect(itemIndexOfPage(4, 3)).assertEqual(2);
-      expect(itemIndexOfPage(9, 9)).assertEqual(2);
+      // Grid 第 0 项是头部（跨整行），所以页 0 落在 item 1。
+      expect(itemIndexOfPage(0)).assertEqual(1);
+      expect(itemIndexOfPage(4)).assertEqual(5);
+      expect(itemIndexOfPage(9)).assertEqual(10);
     });
   });
 }
