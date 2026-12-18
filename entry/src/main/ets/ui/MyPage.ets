@@ -1,7 +1,7 @@
 import { AppStorageV2, PersistenceV2 } from '@kit.ArkUI';
 import { HdsListItemCard, PrefixIcon, SuffixArrow, SuffixBadgeAndArrow } from '@kit.UIDesignKit';
 import { SessionState } from '../state/SessionState';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
 import { WindowState } from '../state/WindowState';
 import { CARD_GAP, TAB_BAR_CLEARANCE } from './Materials';
 import { TITLE_BAR_H } from './NavStyle';
@@ -36,11 +36,8 @@ export struct MyPage {
   private session: SessionState = AppStorageV2.connect(SessionState, () => new SessionState())!;
   /** 系统安全区（顶部避让 = safeTop + 标题栏高 + 8 呼吸）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（请求站点与页面展示都读它）。 */
+  private siteConfig: SiteSettings = siteSettings();
   /** 更新检查结果（「设置」入口红点读它）。 */
   private updateStateRef: UpdateState = updateState();
 
@@ -59,7 +56,7 @@ export struct MyPage {
             primaryText: { text: this.session.loggedIn ? '已登录' : '未登录' },
             secondaryText: {
               text: this.session.loggedIn
-                ? (this.settings.site === EhSite.EX ? 'ExHentai' : 'E-Hentai')
+                ? (this.siteConfig.site === EhSite.EX ? 'ExHentai' : 'E-Hentai')
                 : '点此去设置页登录'
             }
           },

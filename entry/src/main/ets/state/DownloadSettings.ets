@@ -1,6 +1,6 @@
 import { PersistenceV2 } from '@kit.ArkUI';
 
-/** 下载设置（独立 key：改这里不会重置 `AppSettings`）。 */
+/** 下载设置（独立 key：改这里不会重置站点/显示/阅读任何一组设置）。 */
 @ObservedV2
 export class DownloadSettings {
   /** 同时下载的页数（1–4；越大越快，也越容易触发站点限流）。 */

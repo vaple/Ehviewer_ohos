@@ -9,7 +9,9 @@ import { RcpHttpClient } from '../network/RcpHttpClient';
 import { EhClient } from '../network/EhClient';
 import { parseCookieString } from '../parser/CookieStringParser';
 import { Logger } from '../common/Logger';
-import { AppSettings, displayModeToColorMode } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
+import { DisplaySettings, displayModeToColorMode, displaySettings } from '../state/DisplaySettings';
+import { ReaderSettings, readerSettings } from '../state/ReaderSettings';
 import { SessionState } from '../state/SessionState';
 import { WindowState } from '../state/WindowState';
 import { DownloadSettings, downloadSettings, clampConcurrency } from '../state/DownloadSettings';
@@ -52,7 +54,7 @@ const THUMB_SIZE_OPTIONS: ThumbSizeOption[] = [
 /** `SuffixSelect` 用的纯文本选项：从 `THUMB_SIZE_OPTIONS` 派生（单一来源，避免文案漂移）。 */
 const THUMB_SIZE_LABELS: string[] = THUMB_SIZE_OPTIONS.map((o: ThumbSizeOption) => o.label);
 
-/** 显示模式选项（下标即 `AppSettings.displayMode`：0 跟随系统 / 1 浅色 / 2 深色）。 */
+/** 显示模式选项（下标即 `DisplaySettings.displayMode`：0 跟随系统 / 1 浅色 / 2 深色）。 */
 const DISPLAY_MODE_LABELS: string[] = ['跟随系统', '浅色', '深色'];
 
 /** 条数按千分位分组（`44795` → `44,795`）。不用 `toLocaleString`：结果会随系统语言变，状态行不该漂。 */
@@ -95,11 +97,12 @@ struct LoginField {
  */
 @ComponentV2
 export struct SettingsPage {
-  @Local settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点设置（站点选择 / 登录入口）。 */
+  @Local siteConfig: SiteSettings = siteSettings();
+  /** 显示设置（显示模式 / 缩略图尺寸）。 */
+  @Local displayConfig: DisplaySettings = displaySettings();
+  /** 阅读设置（预加载窗口）。 */
+  @Local readerConfig: ReaderSettings = readerSettings();
   @Local ipbMemberId: string = '';
   @Local ipbPassHash: string = '';
   @Local igneous: string = '';
@@ -162,7 +165,7 @@ export struct SettingsPage {
   private applyDisplayMode(): void {
     try {
       this.context().getApplicationContext()
-        .setColorMode(displayModeToColorMode(this.settings.displayMode));
+        .setColorMode(displayModeToColorMode(this.displayConfig.displayMode));
     } catch (e) {
       Logger.error('Settings', `apply display mode failed: ${e}`);
     }
@@ -381,7 +384,7 @@ export struct SettingsPage {
         version: APP_VERSION_NAME,
         apiVersion: deviceInfo.sdkApiVersion,
         model: deviceInfo.productModel,
-        site: this.settings.site === EhSite.E ? 'E-Hentai' : 'ExHentai',
+        site: this.siteConfig.site === EhSite.E ? 'E-Hentai' : 'ExHentai',
         lang: i18n.System.getSystemLanguage(),
         loggedIn: this.session.loggedIn,
         exportedAtMs: Date.now()
@@ -575,17 +578,17 @@ export struct SettingsPage {
   }
 
   /** 打开 UConfig（站端 `uconfig.php` 直编服务端展示偏好，值走 `uconfig` cookie）。 */  private openUconfig(): void {
-    this.openSitePage(EhUrl.uconfig(this.settings.site), '登录后修改高级设置');
+    this.openSitePage(EhUrl.uconfig(this.siteConfig.site), '登录后修改高级设置');
   }
 
   /** 打开我的标签（站端 `mytags` 管理关注标签）。 */
   private openMyTags(): void {
-    this.openSitePage(EhUrl.myTags(this.settings.site), '登录后查看我的标签');
+    this.openSitePage(EhUrl.myTags(this.siteConfig.site), '登录后查看我的标签');
   }
 
   /** 打开站点设置（My Home → My Settings：排除语言/上传者、过滤阈值）。 */
   private openMySettings(): void {
-    this.openSitePage(`${EhUrl.host(this.settings.site)}home.php`, '登录后修改站点设置');
+    this.openSitePage(`${EhUrl.host(this.siteConfig.site)}home.php`, '登录后修改站点设置');
   }
 
   /**
@@ -631,14 +634,14 @@ export struct SettingsPage {
           .fontSize(14)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)
-        // 直接读 `AppSettings`（@Builder 的参数是快照，用参数会让数字不跟手）。
-        Text(`${which === 0 ? this.settings.prefetchAhead : this.settings.prefetchBehind} 页`)
+        // 直接读 `ReaderSettings`（@Builder 的参数是快照，用参数会让数字不跟手）。
+        Text(`${which === 0 ? this.readerConfig.prefetchAhead : this.readerConfig.prefetchBehind} 页`)
           .fontSize(13)
           .fontColor($r('app.color.text_secondary'))
       }
       .width('100%')
       Slider({
-        value: which === 0 ? this.settings.prefetchAhead : this.settings.prefetchBehind,
+        value: which === 0 ? this.readerConfig.prefetchAhead : this.readerConfig.prefetchBehind,
         min: PREFETCH_MIN,
         max: PREFETCH_MAX,
         step: 1
@@ -647,9 +650,9 @@ export struct SettingsPage {
         .onChange((v: number) => {
           const n: number = clampPrefetch(v);
           if (which === 0) {
-            this.settings.prefetchAhead = n;
+            this.readerConfig.prefetchAhead = n;
           } else {
-            this.settings.prefetchBehind = n;
+            this.readerConfig.prefetchBehind = n;
           }
         })
     }
@@ -810,14 +813,14 @@ export struct SettingsPage {
             HdsListItemCard({
               textItem: {
                 primaryText: { text: '站点' },
-                secondaryText: { text: this.settings.site === EhSite.E ? 'e-hentai.org' : 'exhentai.org' }
+                secondaryText: { text: this.siteConfig.site === EhSite.E ? 'e-hentai.org' : 'exhentai.org' }
               },
               suffixItem: new SuffixSelect({
-                value: this.settings.site === EhSite.E ? 'E-Hentai' : 'ExHentai',
+                value: this.siteConfig.site === EhSite.E ? 'E-Hentai' : 'ExHentai',
                 optionValues: ['E-Hentai', 'ExHentai'],
                 optionSymbol: [],
                 onSelect: (index: number, _text: string) => {
-                  this.settings.site = index === 0 ? EhSite.E : EhSite.EX;
+                  this.siteConfig.site = index === 0 ? EhSite.E : EhSite.EX;
                 }
               })
             })
@@ -835,11 +838,11 @@ export struct SettingsPage {
               prefixItem: new PrefixIcon({ iconValue: { symbol: $r('sys.symbol.sun_max') } }),
               textItem: { primaryText: { text: '显示模式' } },
               suffixItem: new SuffixSelect({
-                value: DISPLAY_MODE_LABELS[this.settings.displayMode],
+                value: DISPLAY_MODE_LABELS[this.displayConfig.displayMode],
                 optionValues: DISPLAY_MODE_LABELS,
                 optionSymbol: [],
                 onSelect: (index: number, _text: string) => {
-                  this.settings.displayMode = index;
+                  this.displayConfig.displayMode = index;
                   this.applyDisplayMode();
                 }
               })
@@ -850,11 +853,11 @@ export struct SettingsPage {
                 secondaryText: { text: '切换后重新加载列表生效；不同尺寸分别缓存' }
               },
               suffixItem: new SuffixSelect({
-                value: THUMB_SIZE_OPTIONS[this.settings.thumbSize].label,
+                value: THUMB_SIZE_OPTIONS[this.displayConfig.thumbSize].label,
                 optionValues: THUMB_SIZE_LABELS,
                 optionSymbol: [],
                 onSelect: (index: number, _text: string) => {
-                  this.settings.thumbSize = index;
+                  this.displayConfig.thumbSize = index;
                 }
               })
             })
@@ -902,7 +905,7 @@ export struct SettingsPage {
             }
 
             SubHeaderV2({ title: new SubHeaderV2Title({ primaryTitle: '阅读' }) })
-            // 预加载窗口：0–10 可调（前向/后向各一个滑块）；阅读器取 `AppSettings` 的实时值。
+            // 预加载窗口：0–10 可调（前向/后向各一个滑块）；阅读器取 `ReaderSettings` 的实时值。
             Column() {
               Column({ space: 10 }) {
                 this.prefetchRow('前向预加载', 0)

@@ -7,7 +7,8 @@ import { EhClient } from '../network/EhClient';
 import { Logger } from '../common/Logger';
 import { GalleryRow, GalleryRowItem, loadMissingThumbs, pushGalleryDetail } from './GalleryRow';
 import { GalleryRowSkeleton, SKELETON_ROW_INDICES } from './GalleryRowSkeleton';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
+import { DisplaySettings, displaySettings } from '../state/DisplaySettings';
 import { WindowState } from '../state/WindowState';
 import { FilterDao } from '../db/dao/FilterDao';
 import { DbHelper } from '../db/DbHelper';
@@ -34,11 +35,10 @@ export struct DiscoverListPage {
   @Require @Param pageStack: NavPathStack;
   /** 外部滚动联动（`AppShell` 按 tab 持有，标题栏渐进模糊用；`List` 绑定）。 */
   @Require @Param scroller: Scroller;
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（请求站点与页面展示都读它）。 */
+  private siteConfig: SiteSettings = siteSettings();
+  /** 显示设置（缩略图尺寸影响请求 URL）。 */
+  private displayConfig: DisplaySettings = displaySettings();
   /** 系统安全区（顶部避让 = safeTop + 标题栏高 + 8 呼吸）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
   @Local items: GalleryRowItem[] = [];
@@ -66,7 +66,7 @@ export struct DiscoverListPage {
     const cookies: CookieStore = new CookieStore();
     await cookies.init(this.context());
     const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
-    return client.getGalleryList(this.settings.site, url, this.settings.thumbSize);
+    return client.getGalleryList(this.siteConfig.site, url, this.displayConfig.thumbSize);
   }
 
   private async load(refresh: boolean): Promise<void> {
@@ -75,7 +75,7 @@ export struct DiscoverListPage {
     }
     this.isLoading = true;
     try {
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       if (this.mode === 'watched' && !cookies.has('ipb_member_id')) {

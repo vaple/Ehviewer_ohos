@@ -9,7 +9,7 @@ import { DetailParam } from '../model/DetailParam';
 import { CARD_GAP, CARD_RADIUS, PAGE_PADDING } from './Materials';
 import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
 import { WindowState } from '../state/WindowState';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
 import { EhUrl } from '../network/EhUrl';
 import { CookieStore } from '../network/CookieStore';
 import { RcpHttpClient } from '../network/RcpHttpClient';
@@ -25,11 +25,8 @@ export struct DownloadsPage {
   private pageStack: NavPathStack | undefined = undefined;
   private scroller: Scroller = new Scroller();
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（请求站点与页面展示都读它）。 */
+  private siteConfig: SiteSettings = siteSettings();
   private progress: ReadingProgressStore = PersistenceV2.globalConnect({
     type: ReadingProgressStore,
     key: 'ReadingProgressStore',
@@ -81,7 +78,7 @@ export struct DownloadsPage {
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
       const store: ImageStore = new ImageStore();
       await store.init(ctx);
-      const referer: string = EhUrl.referer(this.settings.site);
+      const referer: string = EhUrl.referer(this.siteConfig.site);
       for (let i = 0; i < missing.length; i++) {
         try {
           const uri: string = await store.get(client, missing[i].thumbUrl, referer);

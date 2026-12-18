@@ -1,6 +1,5 @@
 import { common } from '@kit.AbilityKit';
 import { fileIo as fs, fileUri } from '@kit.CoreFileKit';
-import { PersistenceV2 } from '@kit.ArkUI';
 import { Logger } from '../common/Logger';
 import { DbHelper } from '../db/DbHelper';
 import { DownloadDao } from '../db/dao/DownloadDao';
@@ -10,7 +9,7 @@ import { CookieStore } from '../network/CookieStore';
 import { RcpHttpClient } from '../network/RcpHttpClient';
 import { EhClient } from '../network/EhClient';
 import { GalleryPageResult } from '../parser/GalleryPageParser';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
 import { clampConcurrency, downloadSettings } from '../state/DownloadSettings';
 import { detectImageExt } from './ImageExt';
 import { DownloadBackground } from './DownloadBackground';
@@ -41,11 +40,8 @@ export class DownloadManager {
   /** 每次 run 的序号：resume/remove 时递增，让旧的 run 收尾时直接退出、不覆盖新状态。 */
   private runIds: Map<number, number> = new Map<number, number>();
   private client: EhClient | null = null;
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（下载 URL / 预览 token 都要带站点）。 */
+  private siteConfig: SiteSettings = siteSettings();
   /** gid → 绝对页号 → 文件绝对路径（阅读器本地优先用）。 */
   private localFiles: Map<number, Map<number, string>> = new Map<number, Map<number, string>>();
   /** gid → 绝对页号 → pToken。 */
@@ -367,7 +363,7 @@ export class DownloadManager {
   /** 下载一页并落盘，返回字节数。 */
   private async fetchPage(item: DownloadItem, page: number): Promise<number> {
     const client: EhClient = await this.ensureClient();
-    const site: EhSite = this.settings.site;
+    const site: EhSite = this.siteConfig.site;
     const token: string = await this.tokenFor(item, page);
     if (token.length === 0) {
       throw new Error(`missing pToken for page ${page + 1}`);
@@ -430,7 +426,7 @@ export class DownloadManager {
     let loading: Promise<string[]> | undefined = this.chunkLoading.get(key);
     if (loading === undefined) {
       const client: EhClient = await this.ensureClient();
-      loading = client.getPreviewTokens(this.settings.site, item.gid, item.token, chunk);
+      loading = client.getPreviewTokens(this.siteConfig.site, item.gid, item.token, chunk);
       this.chunkLoading.set(key, loading);
     }
     const pending: Promise<string[]> = loading !== undefined

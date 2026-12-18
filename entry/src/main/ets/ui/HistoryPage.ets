@@ -8,7 +8,7 @@ import { HistoryInfo } from '../model/HistoryInfo';
 import { Logger } from '../common/Logger';
 import { DbHelper } from '../db/DbHelper';
 import { HistoryDao } from '../db/dao/HistoryDao';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
 import { WindowState } from '../state/WindowState';
 import { HdsNavDestination } from '@kit.UIDesignKit';
 import { GalleryRow, GalleryRowItem, loadMissingThumbs, pushGalleryDetail } from './GalleryRow';
@@ -19,11 +19,8 @@ import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
 /** 浏览历史列表（读实时库 TIME 倒序；点行进详情；清空需确认）。 */
 @ComponentV2
 export struct HistoryPage {
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（请求站点与页面展示都读它）。 */
+  private siteConfig: SiteSettings = siteSettings();
   @Local items: GalleryRowItem[] = [];
   @Local message: string = '加载中…';
   private pageStack: NavPathStack | undefined = undefined;
@@ -60,7 +57,7 @@ export struct HistoryPage {
       await DbHelper.init(this.context());
       this.items = this.toRowItems(await HistoryDao.queryAll());
       this.message = this.items.length === 0 ? '还没有浏览记录' : '';
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);

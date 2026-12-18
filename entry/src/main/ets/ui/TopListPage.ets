@@ -8,7 +8,8 @@ import { Logger } from '../common/Logger';
 import { errorText } from '../common/ErrorText';
 import { GalleryRow, GalleryRowItem, loadMissingThumbs, pushGalleryDetail } from './GalleryRow';
 import { GalleryRowSkeleton, SKELETON_ROW_INDICES } from './GalleryRowSkeleton';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
+import { DisplaySettings, displaySettings } from '../state/DisplaySettings';
 import { WindowState } from '../state/WindowState';
 import { PagedDataSource, PREFETCH_TAIL, shouldFetchMore } from '../common/PagedList';
 import { GalleryListFeed } from './GalleryListFeed';
@@ -27,11 +28,10 @@ export struct TopListPage {
   @Require @Param pageStack: NavPathStack;
   /** 外部滚动联动（`AppShell` 按 tab 持有，标题栏渐进模糊用；`List` 绑定）。 */
   @Require @Param scroller: Scroller;
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（请求站点与页面展示都读它）。 */
+  private siteConfig: SiteSettings = siteSettings();
+  /** 显示设置（缩略图尺寸影响请求 URL）。 */
+  private displayConfig: DisplaySettings = displaySettings();
   @Local rankState: RankState = AppStorageV2.connect(RankState, () => new RankState())!;
   /** 系统安全区（顶部避让 = safeTop + 标题栏高 + 档位胶囊 52 + 8 呼吸）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
@@ -59,7 +59,7 @@ export struct TopListPage {
     const cookies: CookieStore = new CookieStore();
     await cookies.init(this.context());
     const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
-    return client.getGalleryList(this.settings.site, url, this.settings.thumbSize);
+    return client.getGalleryList(this.siteConfig.site, url, this.displayConfig.thumbSize);
   }
 
   /** 标题栏胶囊换档 → 重取（`version` 每次真正换档 +1；同档点击不触发）。 */
@@ -74,7 +74,7 @@ export struct TopListPage {
     }
     this.isLoading = true;
     try {
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       this.message = '加载中…';

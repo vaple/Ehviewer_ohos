@@ -9,7 +9,8 @@ import { Logger } from '../common/Logger';
 import { hapticTap } from '../common/Haptic';
 import { isAllSelected, submittedKeyword, toggleGid } from '../common/FavList';
 import { errorText } from '../common/ErrorText';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
+import { DisplaySettings, displaySettings } from '../state/DisplaySettings';
 import { WindowState } from '../state/WindowState';
 import {
   ActionBarButton, ActionBarStyle, BlurStrategy, HdsActionBar, HdsNavDestination, HdsNavigationMenuContentOptions
@@ -38,11 +39,10 @@ import { RefreshSpinner } from './RefreshSpinner';
  */
 @ComponentV2
 export struct FavoritesPage {
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（请求站点与页面展示都读它）。 */
+  private siteConfig: SiteSettings = siteSettings();
+  /** 显示设置（缩略图尺寸影响请求 URL）。 */
+  private displayConfig: DisplaySettings = displaySettings();
   @Local favCat: number = -1;
   @Local keyword: string = '';
   /** 输入框草稿：与 `keyword`（已生效的搜索词）分开，避免边输入边搜。 */
@@ -97,7 +97,7 @@ export struct FavoritesPage {
     const cookies: CookieStore = new CookieStore();
     await cookies.init(this.context());
     const client: EhClient = this.clientOf(cookies);
-    const fav: FavPage = await client.getFavoritesPage(url, this.settings.site, this.settings.thumbSize);
+    const fav: FavPage = await client.getFavoritesPage(url, this.siteConfig.site, this.displayConfig.thumbSize);
     this.cats = fav.cats;
     this.counts = fav.counts;
     if (fav.order.length > 0) {
@@ -252,7 +252,7 @@ export struct FavoritesPage {
       this.reloading = true;
     }
     try {
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       if (!cookies.has('ipb_member_id')) {
@@ -362,7 +362,7 @@ export struct FavoritesPage {
         this.isLoading = false;
         return;
       }
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       this.message = '加载中…';
       // 先把 URL 定成目标排序再取：`feed.load(refresh: true)` 会用它当第一页。
       // 顺带把 `order` 对齐到目标值——段选的选中态读的就是它。
@@ -400,7 +400,7 @@ export struct FavoritesPage {
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       const client: EhClient = this.clientOf(cookies);
-      await client.addFavorite(this.settings.site, gid, token, cat);
+      await client.addFavorite(this.siteConfig.site, gid, token, cat);
       promptAction.showToast({ message: `已移动到${catName}` });
       await this.load(true);
     } catch (e) {
@@ -430,7 +430,7 @@ export struct FavoritesPage {
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       const client: EhClient = this.clientOf(cookies);
-      await client.addFavorite(this.settings.site, gid, token, -1);
+      await client.addFavorite(this.siteConfig.site, gid, token, -1);
       promptAction.showToast({ message: '已取消收藏' });
       await this.load(true);
     } catch (e) {
@@ -525,7 +525,7 @@ export struct FavoritesPage {
         if (token.length === 0) {
           continue;
         }
-        await client.addFavorite(this.settings.site, gids[i], token, cat);
+        await client.addFavorite(this.siteConfig.site, gids[i], token, cat);
         done += 1;
       }
       promptAction.showToast({
@@ -576,7 +576,7 @@ export struct FavoritesPage {
         if (token.length === 0) {
           continue;
         }
-        await client.addFavorite(this.settings.site, gids[i], token, -1);
+        await client.addFavorite(this.siteConfig.site, gids[i], token, -1);
         done += 1;
       }
       promptAction.showToast({

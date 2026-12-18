@@ -19,7 +19,7 @@ import { RANK_CHIPS_H, TITLE_BAR_H } from './NavStyle';
 import { RANK_RANGES, RankState } from '../state/RankState';
 import { SessionState } from '../state/SessionState';
 import { WindowState } from '../state/WindowState';
-import { AppSettings, displayModeToColorMode } from '../state/AppSettings';
+import { DisplaySettings, displayModeToColorMode, displaySettings } from '../state/DisplaySettings';
 import { TagSettings } from '../state/TagSettings';
 import { TagDb } from '../tagdb/TagDb';
 import { CookieStore } from '../network/CookieStore';
@@ -50,15 +50,11 @@ export struct AppShell {
   private scrollerSub: Scroller = new Scroller();
   private scrollerRank: Scroller = new Scroller();
   private scrollerMine: Scroller = new Scroller();
-  /** 应用设置（显示模式解析深浅用；与 `applyDisplayMode` 同一全局连接）。 */
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 显示设置（显示模式解析深浅用；与 `applyDisplayMode` 同一全局连接）。 */
+  private displayConfig: DisplaySettings = displaySettings();
   /** 登录态（内存态；`SettingsPage` 写 Cookie 后置位，`MyPage` 读取展示）。 */
   private session: SessionState = AppStorageV2.connect(SessionState, () => new SessionState())!;
-  /** 标签翻译开关（独立 key `TagSettings2`；不并进 `AppSettings`，见 `state/AGENTS.md` #24）。 */
+  /** 标签翻译开关（独立 key `TagSettings2`；按领域拆 key，见 `state/AGENTS.md` #24）。 */
   private tagSettings: TagSettings = PersistenceV2.globalConnect({
     type: TagSettings,
     key: 'TagSettings2',
@@ -267,14 +263,9 @@ export struct AppShell {
   /** 冷启动重应用显示模式（`setColorMode` 只运行时有效；落盘值在此重放）。 */
   private applyDisplayMode(): void {
     try {
-      const settings: AppSettings = PersistenceV2.globalConnect({
-        type: AppSettings,
-        key: 'AppSettings9',
-        defaultCreator: () => new AppSettings()
-      })!;
       const host = this.getUIContext().getHostContext() as common.Context;
       host.getApplicationContext()
-        .setColorMode(displayModeToColorMode(settings.displayMode));
+        .setColorMode(displayModeToColorMode(this.displayConfig.displayMode));
     } catch (e) {
       Logger.error('Shell', `apply display mode failed: ${e}`);
     }
@@ -300,10 +291,10 @@ export struct AppShell {
   @Computed get statusDark(): boolean {
     // 订阅系统配置版本（值本身不用，只为建立依赖）。
     const version: number = this.session.configVersion;
-    if (this.settings.displayMode === 2) {
+    if (this.displayConfig.displayMode === 2) {
       return true;
     }
-    if (this.settings.displayMode === 1) {
+    if (this.displayConfig.displayMode === 1) {
       return false;
     }
     try {

@@ -11,7 +11,8 @@ import { DetailParam } from '../model/DetailParam';
 import { errorText } from '../common/ErrorText';
 import { Logger } from '../common/Logger';
 import { GalleryDetailParser } from '../parser/GalleryDetailParser';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
+import { DisplaySettings, displaySettings } from '../state/DisplaySettings';
 import { WindowState } from '../state/WindowState';
 import { CARD_GAP, CARD_RADIUS, COMMENT_BAR_H, COMMENT_BAR_MARGIN, PAGE_PADDING, TOUCH_MIN, commentScoreColor } from './Materials';
 import { commentDateText, commentScoreText } from '../common/CommentText';
@@ -23,11 +24,10 @@ import { navTitleBarStyle, TITLE_BAR_H } from './NavStyle';
  */
 @ComponentV2
 export struct CommentsPage {
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（请求站点与页面展示都读它）。 */
+  private siteConfig: SiteSettings = siteSettings();
+  /** 显示设置（缩略图尺寸影响请求 URL）。 */
+  private displayConfig: DisplaySettings = displaySettings();
   @Local gid: number = 0;
   private token: string = '';
   private data: GalleryDetail | null = null;
@@ -52,12 +52,12 @@ export struct CommentsPage {
     }
     this.isLoading = true;
     try {
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
       const detail: GalleryDetail | null =
-        await client.getGalleryDetail(site, this.gid, this.token, this.settings.thumbSize);
+        await client.getGalleryDetail(site, this.gid, this.token, this.displayConfig.thumbSize);
       this.data = detail;
       if (detail !== null) {
         this.comments = detail.comments;
@@ -87,7 +87,7 @@ export struct CommentsPage {
     }
     this.commentBusy = true;
     try {
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);

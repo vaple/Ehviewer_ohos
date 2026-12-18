@@ -1,6 +1,8 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { PersistenceV2 } from '@kit.ArkUI';
-import { AppSettings } from '../../../main/ets/state/AppSettings';
+import { siteSettings } from '../../../main/ets/state/SiteSettings';
+import { displaySettings } from '../../../main/ets/state/DisplaySettings';
+import { readerSettings } from '../../../main/ets/state/ReaderSettings';
 import { ReadingProgressStore } from '../../../main/ets/state/ReadingProgressStore';
 import { EhSite } from '../../../main/ets/network/EhUrl';
 import { ReadingDirection } from '../../../main/ets/reader/ReaderMode';
@@ -15,16 +17,18 @@ import { ReadingDirection } from '../../../main/ets/reader/ReaderMode';
  */
 export default function persistenceReadbackTest() {
   describe('PersistenceReadback', () => {
-    it('app_settings_decodes_into_valid_ranges', 0, () => {
-      const settings: AppSettings = PersistenceV2.globalConnect({
-        type: AppSettings,
-        key: 'AppSettings9',
-        defaultCreator: () => new AppSettings()
-      })!;
+    it('domain_settings_decode_into_valid_ranges', 0, () => {
+      const site = siteSettings();
+      expect(site.site === EhSite.E || site.site === EhSite.EX).assertTrue();
 
-      expect(settings.site === EhSite.E || settings.site === EhSite.EX).assertTrue();
-      const dir: number = settings.readerDirection;
+      const reader = readerSettings();
+      const dir: number = reader.readerDirection;
       expect(dir >= ReadingDirection.LTR && dir <= ReadingDirection.VERTICAL).assertTrue();
+      expect(reader.tapZones === 0 || reader.tapZones === 1).assertTrue();
+
+      const display = displaySettings();
+      expect(display.displayMode >= 0 && display.displayMode <= 2).assertTrue();
+      expect(display.thumbSize >= 0 && display.thumbSize <= 2).assertTrue();
     });
 
     it('reading_progress_decodes_within_cap', 0, () => {

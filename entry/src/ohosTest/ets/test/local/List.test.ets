@@ -39,7 +39,7 @@ import readerModeTest from './reader/ReaderMode.test';
 import prefetchPlanTest from './reader/PrefetchPlan.test';
 import tokenChunksTest from './reader/TokenChunks.test';
 import zoomModelTest from './reader/ZoomModel.test';
-import appSettingsTest from './state/AppSettings.test';
+import settingsTest from './state/Settings.test';
 import readingProgressStoreTest from './state/ReadingProgressStore.test';
 import windowStateTest from './state/WindowState.test';
 import rankStateTest from './state/RankState.test';
@@ -98,7 +98,7 @@ export default function testsuite() {
   prefetchPlanTest();
   tokenChunksTest();
   zoomModelTest();
-  appSettingsTest();
+  settingsTest();
   readingProgressStoreTest();
   windowStateTest();
   rankStateTest();

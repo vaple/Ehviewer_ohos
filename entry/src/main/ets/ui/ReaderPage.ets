@@ -26,7 +26,9 @@ import { DownloadItem } from '../model/DownloadRecord';
 import { Logger } from '../common/Logger';
 import { errorText } from '../common/ErrorText';
 import { GalleryDetailParser } from '../parser/GalleryDetailParser';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
+import { DisplaySettings, displaySettings } from '../state/DisplaySettings';
+import { ReaderSettings, readerSettings } from '../state/ReaderSettings';
 import { HdsNavDestination } from '@kit.UIDesignKit';
 import { ReadingProgressStore } from '../state/ReadingProgressStore';
 import { WindowState } from '../state/WindowState';
@@ -83,7 +85,7 @@ struct ReaderImageItem {
 /**
  * 阅读器：横向 `Swiper` 翻页，支持 LTR / RTL（反向映射），懒加载 + 顺序取 pToken，
  * 图片经 RCP（`Referer` + Cookie）落盘后由 `Image` 渲染；进度按 gid 记（**0 起**）。
- * 方向 / 图片地址 / 进度分别由 `AppSettings` / `@ObservedV2` 项 / `ReadingProgressStore` 承载。
+ * 方向 / 图片地址 / 进度分别由 `ReaderSettings` / `@ObservedV2` 项 / `ReadingProgressStore` 承载。
  */
 @ComponentV2
 export struct ReaderPage {
@@ -106,11 +108,12 @@ export struct ReaderPage {
   /** 双击放大/复位的过渡时长（ms）：只给这两个动作，拖动/捏合必须逐帧跟手。 */
   private static readonly ZOOM_ANIM_MS: number = 260;
 
-  @Local settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 阅读设置（方向 / 预加载 / 点击区域；`@Local` 因为方向切换要重绘）。 */
+  @Local readerConfig: ReaderSettings = readerSettings();
+  /** 显示设置（缩略图尺寸影响详情请求 URL）。 */
+  private displayConfig: DisplaySettings = displaySettings();
+  /** 站点设置（进阅读器要重新拉详情拿 pToken）。 */
+  private siteConfig: SiteSettings = siteSettings();
   private progress: ReadingProgressStore = PersistenceV2.globalConnect({
     type: ReadingProgressStore,
     key: 'ReadingProgressStore',
@@ -218,10 +221,10 @@ export struct ReaderPage {
     if (this.total <= 0) {
       return 0;
     }
-    if (this.settings.readerDirection === ReadingDirection.VERTICAL) {
+    if (this.readerConfig.readerDirection === ReadingDirection.VERTICAL) {
       return this.currentPage;
     }
-    return toPage(this.index, this.total, this.settings.readerDirection);
+    return toPage(this.index, this.total, this.readerConfig.readerDirection);
   }
 
   /** 沉浸切换的待触发定时器（单击延迟一拍，给双击让路；0 = 无待触发）。 */
@@ -346,7 +349,7 @@ export struct ReaderPage {
     if (this.client !== null) {
       return this.client;
     }
-    this.site = this.settings.site;
+    this.site = this.siteConfig.site;
     const cookies: CookieStore = new CookieStore();
     await cookies.init(this.context());
     this.client = new EhClient(new RcpHttpClient(), cookies);
@@ -378,7 +381,7 @@ export struct ReaderPage {
       await this.store.init(this.context());
 
       const detail: GalleryDetail | null =
-        await client.getGalleryDetail(this.site, this.gid, this.token, this.settings.thumbSize);
+        await client.getGalleryDetail(this.site, this.gid, this.token, this.displayConfig.thumbSize);
       if (detail === null) {
         Logger.error('Reader', `getGalleryDetail returned null gid=${this.gid}`);
         this.ready = true;
@@ -444,7 +447,7 @@ export struct ReaderPage {
     this.currentPage = page;
     this.anchorPage = page;
     this.reanchorBudget = 40;
-    this.index = toDisplayIndex(page, this.total, this.settings.readerDirection);
+    this.index = toDisplayIndex(page, this.total, this.readerConfig.readerDirection);
   }
 
   /** 已下载页的本地 URI 一次性同步填槽：翻页不出现空槽（下载完的整本画廊零等待）。 */
@@ -571,7 +574,7 @@ export struct ReaderPage {
   private async prefetch(page: number): Promise<void> {
     // 前后页数来自设置（0–10，默认前 3 后 10）；`clampPrefetch` 兜住旧数据/非法值。
     const targets: number[] = neighbors(page, this.total,
-      clampPrefetch(this.settings.prefetchAhead), clampPrefetch(this.settings.prefetchBehind));
+      clampPrefetch(this.readerConfig.prefetchAhead), clampPrefetch(this.readerConfig.prefetchBehind));
     const tasks: Promise<void>[] = [];
     for (let i = 0; i < targets.length; i++) {
       if (this.images[targets[i]].url.length === 0) {
@@ -731,7 +734,7 @@ export struct ReaderPage {
     this.cancelImmersiveSoon();
     this.resetZoom();
     this.generation += 1;
-    const page: number = toPage(i, this.total, this.settings.readerDirection);
+    const page: number = toPage(i, this.total, this.readerConfig.readerDirection);
     this.loadPage(page);
   }
 
@@ -744,7 +747,7 @@ export struct ReaderPage {
     this.index = v;
     this.controller.changeIndex(v);
     this.generation += 1;
-    this.loadPage(toPage(v, this.total, this.settings.readerDirection));
+    this.loadPage(toPage(v, this.total, this.readerConfig.readerDirection));
   }
 
   /** 滑杆显示索引 → 实际页号；未拖动 / 无页返回 -1。 */
@@ -752,7 +755,7 @@ export struct ReaderPage {
     if (this.scrubPage < 0 || this.total <= 0) {
       return -1;
     }
-    return scrubTargetPage(this.scrubPage, this.total, this.settings.readerDirection);
+    return scrubTargetPage(this.scrubPage, this.total, this.readerConfig.readerDirection);
   }
 
   /** 取消待触发的停稳取图，并让在飞结果作废。 */
@@ -879,7 +882,7 @@ export struct ReaderPage {
       if (display < 0 || display >= this.total) {
         continue;
       }
-      pages.push(scrubTargetPage(display, this.total, this.settings.readerDirection));
+      pages.push(scrubTargetPage(display, this.total, this.readerConfig.readerDirection));
     }
     return pages;
   }
@@ -899,7 +902,7 @@ export struct ReaderPage {
         cells.push(empty);
         continue;
       }
-      const page: number = scrubTargetPage(display, this.total, this.settings.readerDirection);
+      const page: number = scrubTargetPage(display, this.total, this.readerConfig.readerDirection);
       const found: PreviewCell | undefined = this.findPreviewCell(
         PreviewChunkStore.instance.peek(this.gid, chunkOfPage(page)), page);
       if (found !== undefined) {
@@ -983,10 +986,10 @@ export struct ReaderPage {
 
   /** 存图的目标页：横向按显示索引映射；纵向用锚点页（`currentPage` 会被漂移改写，不能用）。 */
   private savePage(): number {
-    if (this.settings.readerDirection === ReadingDirection.VERTICAL) {
+    if (this.readerConfig.readerDirection === ReadingDirection.VERTICAL) {
       return this.anchorPage;
     }
-    return toPage(this.index, this.total, this.settings.readerDirection);
+    return toPage(this.index, this.total, this.readerConfig.readerDirection);
   }
 
   /** 存当前页到相册：无缓存先加载仍无则报错；失败记日志 + 人话，不做降级。 */
@@ -1097,7 +1100,7 @@ export struct ReaderPage {
 
   /** 方向直设（LTR/RTL/横向索引同步；纵向重建列表并放锚）。 */
   private setDirection(next: ReadingDirection): void {
-    this.settings.readerDirection = next;
+    this.readerConfig.readerDirection = next;
     if (next !== ReadingDirection.VERTICAL) {
       this.index = toDisplayIndex(this.currentPage, this.total, next);
       this.controller.changeIndex(this.index);
@@ -1172,7 +1175,7 @@ export struct ReaderPage {
       Repeat(this.pageIndices)
         .each((ri: RepeatItem<number>) => {
           Column() {
-            this.horizontalPage(toPage(ri.item, this.total, this.settings.readerDirection))
+            this.horizontalPage(toPage(ri.item, this.total, this.readerConfig.readerDirection))
           }
           .width('100%')
           .height('100%')
@@ -1386,7 +1389,7 @@ export struct ReaderPage {
       // 逐页动画+加载；这里只在 `End`/`Click` 时提交一次（官方对"松开才生效"的常规做法）。
       Stack({ alignContent: Alignment.TopStart }) {
         Slider({
-          value: this.settings.readerDirection === ReadingDirection.VERTICAL ? this.currentPage : this.index,
+          value: this.readerConfig.readerDirection === ReadingDirection.VERTICAL ? this.currentPage : this.index,
           min: 0,
           max: this.total - 1,
           step: 1
@@ -1406,7 +1409,7 @@ export struct ReaderPage {
               this.scrubPage = -1;
               this.clearScrubThumb();
               this.filmCells = [];
-              if (this.settings.readerDirection === ReadingDirection.VERTICAL) {
+              if (this.readerConfig.readerDirection === ReadingDirection.VERTICAL) {
                 // 进度条是"用户明确选页"的动作：程序化 `scrollToIndex` 不触发 `onScrollStart`，
                 // 所以这里显式改锚 + 保存，不能只依赖滚动回调。
                 this.anchorPage = v;
@@ -1473,8 +1476,8 @@ export struct ReaderPage {
       CapsuleSegmentButtonV2({
         items: new SegmentButtonV2Items(
           [{ text: '从左到右' }, { text: '从右到左' }, { text: '纵向' }]),
-        selectedIndex: this.settings.readerDirection === ReadingDirection.LTR ? 0 :
-          (this.settings.readerDirection === ReadingDirection.RTL ? 1 : 2),
+        selectedIndex: this.readerConfig.readerDirection === ReadingDirection.LTR ? 0 :
+          (this.readerConfig.readerDirection === ReadingDirection.RTL ? 1 : 2),
         $selectedIndex: (index: number) => {
           this.setDirection(index === 0 ? ReadingDirection.LTR :
             (index === 1 ? ReadingDirection.RTL : ReadingDirection.VERTICAL));
@@ -1555,7 +1558,7 @@ export struct ReaderPage {
                 .justifyContent(FlexAlign.Center)
                 .gesture(this.placeholderTap())
               }
-            } else if (this.settings.readerDirection === ReadingDirection.VERTICAL) {
+            } else if (this.readerConfig.readerDirection === ReadingDirection.VERTICAL) {
               this.verticalList()
             } else {
               this.horizontalPager()

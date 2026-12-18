@@ -10,7 +10,8 @@ import { GalleryListPage } from '../parser/GalleryListParser';
 import { SearchKind, SearchParam } from '../model/SearchParam';
 import { Logger } from '../common/Logger';
 import { errorText } from '../common/ErrorText';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
+import { DisplaySettings, displaySettings } from '../state/DisplaySettings';
 import { WindowState } from '../state/WindowState';
 import { HdsNavDestination, HideMode, HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
 import { GalleryRow, GalleryRowItem, loadMissingThumbs, pushGalleryDetail } from './GalleryRow';
@@ -69,11 +70,10 @@ const PANEL_BLUR_DELAY_MS: number = 200;
  */
 @ComponentV2
 export struct SearchPage {
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（请求站点与页面展示都读它）。 */
+  private siteConfig: SiteSettings = siteSettings();
+  /** 显示设置（缩略图尺寸影响请求 URL）。 */
+  private displayConfig: DisplaySettings = displaySettings();
   /** 系统安全区（内容顶部避让 = safeTop + 标题栏 + 功能区）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
   /** 语言 chip 单选（`language:xxx` 站点原文；空 = 不过滤）。 */
@@ -145,7 +145,7 @@ export struct SearchPage {
     const cookies: CookieStore = new CookieStore();
     await cookies.init(this.context());
     const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
-    return client.getGalleryList(this.settings.site, url, this.settings.thumbSize);
+    return client.getGalleryList(this.siteConfig.site, url, this.displayConfig.thumbSize);
   }
   private pageStack: NavPathStack | undefined = undefined;
   /** 搜索框控制器（官方收键盘手段：`SearchController.stopEditing()`；见 `search.d.ts:74`）。 */
@@ -736,7 +736,7 @@ export struct SearchPage {
     this.isLoading = true;
     this.busy = true;
     try {
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);

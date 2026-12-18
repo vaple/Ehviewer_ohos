@@ -30,7 +30,8 @@ import { PreviewGridCell } from './PreviewGridCell';
 import { PreviewGridSource, PreviewRow } from './PreviewGridSource';
 import { PreviewSpriteCache } from '../service/PreviewSpriteCache';
 import { PreviewChunk, PreviewChunkStore } from '../service/PreviewChunkStore';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
+import { DisplaySettings, displaySettings } from '../state/DisplaySettings';
 import { ReadingProgressStore } from '../state/ReadingProgressStore';
 import { AppStorageV2 } from '@kit.ArkUI';
 import { WindowState } from '../state/WindowState';
@@ -80,11 +81,10 @@ const READ_PILL_DIGIT: number = 9.6;
 /** 详情页。参数经 `NavDestination.onReady(ctx)` 的 `ctx.pathInfo.param` 传入。 */
 @ComponentV2
 export struct GalleryDetailPage {
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（请求站点与页面展示都读它）。 */
+  private siteConfig: SiteSettings = siteSettings();
+  /** 显示设置（缩略图尺寸影响请求 URL）。 */
+  private displayConfig: DisplaySettings = displaySettings();
   /** 系统安全区（详情内容顶部避让 = safeTop + 标题栏高）。 */
   private windowState: WindowState = AppStorageV2.connect(WindowState, () => new WindowState())!;
   @Local gid: number = 0;
@@ -254,13 +254,13 @@ export struct GalleryDetailPage {
   private async load(): Promise<void> {
     setDiagContext(`page=detail gid=${this.gid}`);
     try {
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
 
       const detail: GalleryDetail | null =
-        await client.getGalleryDetail(site, this.gid, this.token, this.settings.thumbSize);
+        await client.getGalleryDetail(site, this.gid, this.token, this.displayConfig.thumbSize);
       this.data = detail;
       if (detail !== null) {
         this.title = detail.title;
@@ -314,7 +314,7 @@ export struct GalleryDetailPage {
       return;
     }
     try {
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
@@ -464,7 +464,7 @@ export struct GalleryDetailPage {
     if (existing !== undefined && this.spriteGid === this.gid) {
       return existing;
     }
-    const site: EhSite = this.settings.site;
+    const site: EhSite = this.siteConfig.site;
     const cookies: CookieStore = new CookieStore();
     await cookies.init(this.context());
     const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
@@ -574,7 +574,7 @@ export struct GalleryDetailPage {
     }
     const gid: number = this.gid;
     const client: EhClient = await this.ensurePreviewClient();
-    const items: PreviewItem[] = await client.getPreviews(this.settings.site, d.gid, d.token, chunk);
+    const items: PreviewItem[] = await client.getPreviews(this.siteConfig.site, d.gid, d.token, chunk);
     if (this.gid !== gid) {
       // 中途换了画廊：不能把这份结果当成「没有预览」落进缓存。
       throw new Error('gallery changed');
@@ -732,7 +732,7 @@ export struct GalleryDetailPage {
         return;
       }
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
-      const meta = await client.getFavoritesMeta(this.settings.site);
+      const meta = await client.getFavoritesMeta(this.siteConfig.site);
       this.favCats = meta.cats;
       this.favCounts = meta.counts;
       this.favMetaLoaded = true;
@@ -869,7 +869,7 @@ export struct GalleryDetailPage {
     try {
       const data: systemShare.SharedData = new systemShare.SharedData({
         utd: uniformTypeDescriptor.UniformDataType.HYPERLINK,
-        content: EhUrl.galleryDetail(this.settings.site, this.gid, this.token),
+        content: EhUrl.galleryDetail(this.siteConfig.site, this.gid, this.token),
         title: this.title
       });
       const controller: systemShare.ShareController = new systemShare.ShareController(data);
@@ -915,7 +915,7 @@ export struct GalleryDetailPage {
       catName = this.favCats[cat];
     }
     try {
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       if (!cookies.has('ipb_member_id')) {
@@ -946,7 +946,7 @@ export struct GalleryDetailPage {
     }
     this.ratingBusy = true;
     try {
-      const site: EhSite = this.settings.site;
+      const site: EhSite = this.siteConfig.site;
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);

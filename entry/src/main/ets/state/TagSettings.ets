@@ -3,9 +3,8 @@ import { PersistenceV2 } from '@kit.ArkUI';
 /**
  * 标签翻译总开关（独立持久化类）。
  *
- * 为什么不并进 `AppSettings`：按 `state/AGENTS.md` #24，给已落盘的类加 `@Trace` 字段必须换持久化 key
- * （`AppSettings9` → `10`），代价是用户所有设置（站点/缩略图/显示模式）重置一次；
- * 为一个布尔值不值。独立类 + 独立 key 可以随时增字段，只需换自己的 key。
+ * 为什么单独一条 key：按 `state/AGENTS.md` #24，给已落盘的类加 `@Trace` 字段必须换持久化 key，
+ * 而 key 就是「重置半径」。独立类 + 独立 key 可以随时增字段，只影响自己这一组设置。
  *
  * 连接方式（在 UI 组件里用 `@Local`/普通字段初始化器，**不要**在 `EntryAbility` 里提前连接）：
  * ```

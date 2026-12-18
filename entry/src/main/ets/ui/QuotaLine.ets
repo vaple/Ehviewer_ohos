@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { PersistenceV2 } from '@kit.ArkUI';
-import { AppSettings } from '../state/AppSettings';
+import { SiteSettings, siteSettings } from '../state/SiteSettings';
 import { CookieStore } from '../network/CookieStore';
 import { RcpHttpClient } from '../network/RcpHttpClient';
 import { EhClient } from '../network/EhClient';
@@ -21,11 +21,8 @@ import { Logger } from '../common/Logger';
 @ComponentV2
 export struct QuotaLine {
   @Local text: string = '';
-  private settings: AppSettings = PersistenceV2.globalConnect({
-    type: AppSettings,
-    key: 'AppSettings9',
-    defaultCreator: () => new AppSettings()
-  })!;
+  /** 站点（请求站点与页面展示都读它）。 */
+  private siteConfig: SiteSettings = siteSettings();
 
   aboutToAppear(): void {
     this.load();
@@ -40,7 +37,7 @@ export struct QuotaLine {
       const cookies: CookieStore = new CookieStore();
       await cookies.init(this.context());
       const client: EhClient = new EhClient(new RcpHttpClient(), cookies);
-      const stats: HomeStats = await client.getHomeStats(this.settings.site);
+      const stats: HomeStats = await client.getHomeStats(this.siteConfig.site);
       if (!stats.ok) {
         return;
       }
