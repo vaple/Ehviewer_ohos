@@ -277,9 +277,7 @@ export struct FavoritesPage {
       this.items = this.feed.items;
       // 空态必须区分「搜不到」与「还没有收藏」：搜索 0 条时提示「还没有云收藏」会让用户
       // 以为整个收藏夹空了（他的 48 条还在，只是这个关键词没有命中）。
-      this.message = this.items.length === 0
-        ? (this.keyword.length > 0 ? '没有找到匹配的收藏' : '还没有云收藏')
-        : '';
+      this.message = this.items.length === 0 ? this.emptyMessage() : '';
       this.dataSource.setItems(this.items, this.feed.hasMore);
       // 缩略图不在这里批量补：翻页新来的条目也会自己取（行 `onAppear` 时取一次）。
       // 原来的一次性 `loadMissingThumbs` 只覆盖「本次 load 拿到的这一页」，而且失败是静默的——
@@ -336,6 +334,11 @@ export struct FavoritesPage {
    * `inline_set` 的偏好按账号持久化在服务端（真账号实测：设成 `fs_f` 之后不带参数再读也是 `Favorited`），
    * 所以这里不需要「先设置、再取」。
    */
+  /** 空列表文案：搜过关键词就是「没匹配」，否则才是「还没收藏」。 */
+  private emptyMessage(): string {
+    return this.keyword.length > 0 ? '没有找到匹配的收藏' : '还没有云收藏';
+  }
+
   private async setOrder(next: string): Promise<void> {
     // 同步短路：连点 / 段选自己回填选中态都会再次进来，这些都不是用户意图。
     if (next === this.order || this.isLoading) {
@@ -370,7 +373,7 @@ export struct FavoritesPage {
       this.thumbClient = this.clientOf(cookies);
       this.thumbSite = site;
       this.items = this.feed.items;
-      this.message = this.items.length === 0 ? '还没有云收藏' : '';
+      this.message = this.items.length === 0 ? this.emptyMessage() : '';
       this.dataSource.setItems(this.items, this.feed.hasMore);
       this.firstLoad = false;
     } catch (e) {
