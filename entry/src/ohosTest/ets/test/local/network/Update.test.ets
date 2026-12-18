@@ -2,59 +2,44 @@ import { describe, it, expect } from '@ohos/hypium';
 import {
   ReleaseClient,
   ReleaseInfo,
-  ReleasePick,
-  ReleaseSource,
   compareVersion,
   isNewer,
   parseRelease,
-  parseTagName,
-  pickBetter
+  parseTagName
 } from '../../../../../main/ets/network/ReleaseClient';
 import { HttpClient, HttpResponse } from '../../../../../main/ets/network/HttpClient';
 import {
   UpdateState,
-  downloadUrlOf,
   updateState,
   updateSummary
 } from '../../../../../main/ets/state/UpdateState';
 import { UpdateManager, buildDownloadConfig } from '../../../../../main/ets/service/UpdateManager';
 import { request } from '@kit.BasicServicesKit';
-import { GITHUB_LATEST_JSON, GITCODE_LATEST_JSON } from '../fixtures/updateRelease';
+import { GITHUB_LATEST_JSON } from '../fixtures/updateRelease';
 
-/** 桩 HTTP：按 url 域名决定返回注入的响应体还是失败（单测不碰网络）。 */
+/** 桩 HTTP：注入 latest 响应体或请求失败（单测不碰网络）。 */
 class StubHttp implements HttpClient {
-  private ghBody: string = '';
-  private gcBody: string = '';
-  private failGh: boolean = false;
-  private failGc: boolean = false;
+  private body: string = '';
+  private unreachable: boolean = false;
 
-  static ok(ghBody: string, gcBody: string): StubHttp {
+  static ok(body: string): StubHttp {
     const stub: StubHttp = new StubHttp();
-    stub.ghBody = ghBody;
-    stub.gcBody = gcBody;
+    stub.body = body;
     return stub;
   }
 
-  static allFail(): StubHttp {
+  static down(): StubHttp {
     const stub: StubHttp = new StubHttp();
-    stub.failGh = true;
-    stub.failGc = true;
+    stub.unreachable = true;
     return stub;
   }
 
-  get(url: string): Promise<HttpResponse> {
-    if (url.indexOf('api.github.com') >= 0) {
-      if (this.failGh) {
-        return Promise.reject(new Error('github down'));
-      }
-      const okBody: HttpResponse = { status: 200, contentType: 'application/json', body: this.ghBody };
-      return Promise.resolve(okBody);
+  get(_url: string): Promise<HttpResponse> {
+    if (this.unreachable) {
+      return Promise.reject(new Error('github down'));
     }
-    if (this.failGc) {
-      return Promise.reject(new Error('gitcode down'));
-    }
-    const gcResp: HttpResponse = { status: 200, contentType: 'application/json', body: this.gcBody };
-    return Promise.resolve(gcResp);
+    const resp: HttpResponse = { status: 200, contentType: 'application/json', body: this.body };
+    return Promise.resolve(resp);
   }
 
   postForm(_url: string, _form: Record<string, string>): Promise<HttpResponse> {
@@ -96,7 +81,7 @@ export default function updateTest() {
     });
 
     it('parseRelease_github_fixture', 0, () => {
-      const gh: ReleaseInfo | undefined = parseRelease(GITHUB_LATEST_JSON, ReleaseSource.GITHUB);
+      const gh: ReleaseInfo | undefined = parseRelease(GITHUB_LATEST_JSON);
       expect(gh === undefined).assertFalse();
       if (gh !== undefined) {
         expect(gh.tag).assertEqual('v1.0.0');
@@ -104,125 +89,63 @@ export default function updateTest() {
         expect(gh.hapName).assertEqual('ehviewer-1.0.0.hap');
         expect(gh.hapUrl.endsWith('/ehviewer-1.0.0.hap')).assertTrue();
         expect(gh.notes.indexOf('## 安装') >= 0).assertTrue();
-        expect(gh.source).assertEqual(ReleaseSource.GITHUB);
-      }
-    });
-
-    it('parseRelease_gitcode_fixture', 0, () => {
-      const gc: ReleaseInfo | undefined = parseRelease(GITCODE_LATEST_JSON, ReleaseSource.GITCODE);
-      expect(gc === undefined).assertFalse();
-      if (gc !== undefined) {
-        expect(gc.tag).assertEqual('v1.0.0');
-        expect(gc.version).assertEqual('1.0.0');
-        expect(gc.hapName).assertEqual('ehv-1.0.0.hap');
-        expect(gc.hapUrl.endsWith('/ehv-1.0.0.hap')).assertTrue();
-        expect(gc.notes.indexOf('## 安装') >= 0).assertTrue();
-        expect(gc.source).assertEqual(ReleaseSource.GITCODE);
       }
     });
 
     it('parseRelease_ignores_sha256_asset_and_archives', 0, () => {
       const body: string = '{"tag_name":"v1.2.0","body":"x","assets":[' +
         '{"name":"a.zip","browser_download_url":"https://example.com/a.zip"},' +
-        '{"name":"ehv-1.2.0.hap.sha256","browser_download_url":"https://example.com/ehv-1.2.0.hap.sha256"},' +
+        '{"name":"ehviewer-1.2.0.hap.sha256","browser_download_url":"https://example.com/ehviewer-1.2.0.hap.sha256"},' +
         '{"name":"y.hap","browser_download_url":"https://example.com/y.hap"}]}';
-      const rel: ReleaseInfo | undefined = parseRelease(body, ReleaseSource.GITCODE);
+      const rel: ReleaseInfo | undefined = parseRelease(body);
       expect(rel?.hapName).assertEqual('y.hap');
       expect(rel?.hapUrl).assertEqual('https://example.com/y.hap');
     });
 
     it('parseRelease_rejects_prerelease_and_garbage', 0, () => {
-      expect(parseRelease('{"tag_name":"v1.2.0","prerelease":true,"assets":[]}', ReleaseSource.GITCODE) === undefined)
+      expect(parseRelease('{"tag_name":"v1.2.0","prerelease":true,"assets":[]}') === undefined).assertTrue();
+      expect(parseRelease('not json') === undefined).assertTrue();
+      expect(parseRelease('{"tag_name":"v1.2.0","assets":[{"name":"a.zip","browser_download_url":"u"}]}') === undefined)
         .assertTrue();
-      expect(parseRelease('not json', ReleaseSource.GITHUB) === undefined).assertTrue();
-      expect(parseRelease('{"tag_name":"v1.2.0","assets":[{"name":"a.zip","browser_download_url":"u"}]}',
-        ReleaseSource.GITHUB) === undefined).assertTrue();
-      expect(parseRelease('{"tag_name":"release-1.0","assets":[]}', ReleaseSource.GITHUB) === undefined).assertTrue();
+      expect(parseRelease('{"tag_name":"release-1.0","assets":[]}') === undefined).assertTrue();
     });
 
-    it('pickBetter_prefers_gitcode_when_versions_equal', 0, () => {
-      const gh: ReleaseInfo = {
-        source: ReleaseSource.GITHUB, tag: 'v1.0.0', version: '1.0.0',
-        notes: 'g', hapName: 'ehviewer-1.0.0.hap', hapUrl: 'https://gh/x.hap'
-      };
-      const gc: ReleaseInfo = {
-        source: ReleaseSource.GITCODE, tag: 'v1.0.0', version: '1.0.0',
-        notes: 'c', hapName: 'ehv-1.0.0.hap', hapUrl: 'https://gc/x.hap'
-      };
-      const pick: ReleasePick | undefined = pickBetter(gh, gc);
-      expect(pick === undefined).assertFalse();
-      if (pick !== undefined) {
-        expect(pick.mirrors.length).assertEqual(2);
-        expect(pick.mirrors[0].source).assertEqual(ReleaseSource.GITCODE);
-        expect(pick.chosen.hapUrl).assertEqual('https://gc/x.hap');
+    it('releaseClient_returns_release_on_success', 0, async () => {
+      const client: ReleaseClient = new ReleaseClient(StubHttp.ok(GITHUB_LATEST_JSON));
+      const info: ReleaseInfo | undefined = await client.latest();
+      expect(info === undefined).assertFalse();
+      if (info !== undefined) {
+        expect(info.version).assertEqual('1.0.0');
+        expect(info.hapUrl.endsWith('/ehviewer-1.0.0.hap')).assertTrue();
       }
     });
 
-    it('pickBetter_keeps_single_mirror_when_versions_differ', 0, () => {
-      const gh: ReleaseInfo = {
-        source: ReleaseSource.GITHUB, tag: 'v1.2.0', version: '1.2.0',
-        notes: 'g', hapName: 'ehviewer-1.2.0.hap', hapUrl: 'https://gh/y.hap'
-      };
-      const gc: ReleaseInfo = {
-        source: ReleaseSource.GITCODE, tag: 'v1.1.0', version: '1.1.0',
-        notes: 'c', hapName: 'ehv-1.1.0.hap', hapUrl: 'https://gc/y.hap'
-      };
-      const pick: ReleasePick | undefined = pickBetter(gh, gc);
-      expect(pick === undefined).assertFalse();
-      if (pick !== undefined) {
-        expect(pick.chosen.version).assertEqual('1.2.0');
-        expect(pick.chosen.source).assertEqual(ReleaseSource.GITHUB);
-        expect(pick.mirrors.length).assertEqual(1);
-      }
+    it('releaseClient_returns_undefined_on_bad_json', 0, async () => {
+      const info: ReleaseInfo | undefined = await new ReleaseClient(StubHttp.ok('not json')).latest();
+      expect(info === undefined).assertTrue();
     });
 
-    it('pickBetter_handles_single_source', 0, () => {
-      const gc: ReleaseInfo = {
-        source: ReleaseSource.GITCODE, tag: 'v1.0.0', version: '1.0.0',
-        notes: 'c', hapName: 'ehv-1.0.0.hap', hapUrl: 'https://gc/x.hap'
-      };
-      const pick: ReleasePick | undefined = pickBetter(undefined, gc);
-      expect(pick === undefined).assertFalse();
-      if (pick !== undefined) {
-        expect(pick.mirrors.length).assertEqual(1);
-        expect(pick.chosen.source).assertEqual(ReleaseSource.GITCODE);
-      }
-      expect(pickBetter(undefined, undefined) === undefined).assertTrue();
-    });
-
-    it('releaseClient_survives_one_source_down', 0, async () => {
-      // GitHub 回了乱码（等价于不可用），GitCode 正常 → 用 GitCode
-      const client: ReleaseClient = new ReleaseClient(StubHttp.ok('not json', GITCODE_LATEST_JSON));
-      const pick: ReleasePick | undefined = await client.latest();
-      expect(pick === undefined).assertFalse();
-      if (pick !== undefined) {
-        expect(pick.chosen.source).assertEqual(ReleaseSource.GITCODE);
-        expect(pick.mirrors.length).assertEqual(1);
-      }
-    });
-
-    it('releaseClient_returns_undefined_when_both_fail', 0, async () => {
-      const pick: ReleasePick | undefined = await new ReleaseClient(StubHttp.allFail()).latest();
-      expect(pick === undefined).assertTrue();
+    it('releaseClient_returns_undefined_when_request_fails', 0, async () => {
+      const info: ReleaseInfo | undefined = await new ReleaseClient(StubHttp.down()).latest();
+      expect(info === undefined).assertTrue();
     });
 
     it('updateManager_check_writes_state_on_success', 0, async () => {
-      const ok: boolean = await UpdateManager.check(StubHttp.ok(GITHUB_LATEST_JSON, GITCODE_LATEST_JSON));
+      const ok: boolean = await UpdateManager.check(StubHttp.ok(GITHUB_LATEST_JSON));
       const state: UpdateState = updateState();
       expect(ok).assertTrue();
       expect(state.lastCheckOk).assertTrue();
       expect(state.lastCheckAtMs > 0).assertTrue();
       expect(state.latestVersion).assertEqual('1.0.0');
       expect(state.latestTag).assertEqual('v1.0.0');
-      expect(state.hapName).assertEqual('ehv-1.0.0.hap');
-      expect(state.gitcodeUrl.endsWith('/ehv-1.0.0.hap')).assertTrue();
+      expect(state.hapName).assertEqual('ehviewer-1.0.0.hap');
       expect(state.githubUrl.endsWith('/ehviewer-1.0.0.hap')).assertTrue();
     });
 
-    it('updateManager_check_keeps_versions_when_both_fail', 0, async () => {
+    it('updateManager_check_keeps_versions_when_check_fails', 0, async () => {
       const state: UpdateState = updateState();
       state.latestVersion = '9.9.9';
-      expect(await UpdateManager.check(StubHttp.allFail())).assertFalse();
+      expect(await UpdateManager.check(StubHttp.down())).assertFalse();
       expect(state.lastCheckOk).assertFalse();
       // 一次失败不能把已知的最新版本抹掉（否则红点会意外消失）
       expect(updateState().latestVersion).assertEqual('9.9.9');
@@ -248,38 +171,15 @@ export default function updateTest() {
       expect(updateSummary(state, '0.9.0')).assertEqual('有新版本 1.0.0');
     });
 
-    it('downloadUrlOf_prefers_gitcode', 0, () => {
-      const state: UpdateState = new UpdateState();
-      expect(downloadUrlOf(state)).assertEqual('');
-      state.githubUrl = 'https://gh/x.hap';
-      expect(downloadUrlOf(state)).assertEqual('https://gh/x.hap');
-      state.gitcodeUrl = 'https://gc/x.hap';
-      expect(downloadUrlOf(state)).assertEqual('https://gc/x.hap');
-    });
-
     it('download_config_carries_picker_uri_and_overwrite', 0, () => {
       // 注意：`request.agent.Mode` / `Action` 在本地单测运行时是 undefined（kit 桩），
       // 断言它们相等会假绿 → 这里只钉我们自己填的值；`mode === FOREGROUND` 由代码审阅 + 真机验证兜。
-      const uri: string = 'file://docs/storage/Users/currentUser/Download/ehv-1.0.0.hap';
-      const config: request.agent.Config = buildDownloadConfig('https://gc/x.hap', uri);
+      const uri: string = 'file://docs/storage/Users/currentUser/Download/ehviewer-1.0.0.hap';
+      const config: request.agent.Config = buildDownloadConfig('https://gh/x.hap', uri);
       expect(config.saveas).assertEqual(uri);
-      expect(config.url).assertEqual('https://gc/x.hap');
+      expect(config.url).assertEqual('https://gh/x.hap');
       expect(config.overwrite).assertTrue();
       expect(config.gauge).assertTrue();
-    });
-
-    it('check_keeps_only_winner_url_when_versions_differ', 0, async () => {
-      // GitHub 1.2.0 / GitCode 1.1.0 → 只留 GitHub 的地址（另一版本不能当备选下载）
-      const gh: string = '{"tag_name":"v1.2.0","body":"g","assets":[' +
-        '{"name":"ehviewer-1.2.0.hap","browser_download_url":"https://gh/1.2.0.hap"}]}';
-      const gc: string = '{"tag_name":"v1.1.0","body":"c","assets":[' +
-        '{"name":"ehv-1.1.0.hap","browser_download_url":"https://gc/1.1.0.hap"}]}';
-      expect(await UpdateManager.check(StubHttp.ok(gh, gc))).assertTrue();
-      const state: UpdateState = updateState();
-      expect(state.latestVersion).assertEqual('1.2.0');
-      expect(state.githubUrl).assertEqual('https://gh/1.2.0.hap');
-      expect(state.gitcodeUrl).assertEqual('');
-      expect(downloadUrlOf(state)).assertEqual('https://gh/1.2.0.hap');
     });
   });
 }

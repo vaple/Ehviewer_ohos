@@ -6,11 +6,13 @@ import { isNewer } from '../network/ReleaseClient';
  *
  * 连接方式（在 UI 组件里用 `@Local`/普通字段初始化器，**不要**在 `EntryAbility` 里提前连接）：
  * ```
- * PersistenceV2.globalConnect({ type: UpdateState, key: 'UpdateState1', defaultCreator: () => new UpdateState() })
+ * PersistenceV2.globalConnect({ type: UpdateState, key: 'UpdateState2', defaultCreator: () => new UpdateState() })
  * ```
  * 落盘只依赖 `@Trace` 成员，且**必须逐属性赋值**（整对象替换不会触发持久化）。
  *
  * 注意：字段结构一旦落盘就不能再改（增删 `@Trace` 字段会让旧 blob 反序列化失败）；再加字段必须换新 key。
+ * `UpdateState2` 是因为删掉了 GitCode 源字段 `gitcodeUrl`（GitCode 仓库已不存在）；换 key 的代价是
+ * 老设备的「上次检查 / 稍后」状态重置一次。
  */
 @ObservedV2
 export class UpdateState {
@@ -26,9 +28,7 @@ export class UpdateState {
   @Trace notes: string = '';
   /** 安装包资产原名（保存面板的默认文件名）。 */
   @Trace hapName: string = '';
-  /** GitCode 下载地址（两源同版本时才有；下载优先用它）。 */
-  @Trace gitcodeUrl: string = '';
-  /** GitHub 下载地址（两源同版本时才有，作为同版本的备选）。 */
+  /** 安装包下载地址（GitHub 是唯一发布源）。 */
   @Trace githubUrl: string = '';
   /** 「稍后」截止时间（0 = 没稍后过）。 */
   @Trace snoozeUntilMs: number = 0;
@@ -38,7 +38,7 @@ export class UpdateState {
 export function updateState(): UpdateState {
   return PersistenceV2.globalConnect({
     type: UpdateState,
-    key: 'UpdateState1',
+    key: 'UpdateState2',
     defaultCreator: () => new UpdateState()
   })!;
 }
@@ -46,11 +46,6 @@ export function updateState(): UpdateState {
 /** 远端是否比本地新（红点与提示的唯一判据；本机版本变大后自动变 `false`）。 */
 export function hasUpdate(state: UpdateState, current: string): boolean {
   return isNewer(state.latestVersion, current);
-}
-
-/** 下载地址：优先 GitCode，回落 GitHub（两者都空 → `''`）。 */
-export function downloadUrlOf(state: UpdateState): string {
-  return state.gitcodeUrl.length > 0 ? state.gitcodeUrl : state.githubUrl;
 }
 
 /** 「稍后」的时长：24 小时（用户 2026-10-30 决定：安静一天，红点保留）。 */

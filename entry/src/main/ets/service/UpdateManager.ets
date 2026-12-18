@@ -3,9 +3,9 @@ import { request } from '@kit.BasicServicesKit';
 import { picker } from '@kit.CoreFileKit';
 import { Logger } from '../common/Logger';
 import { HttpClient } from '../network/HttpClient';
-import { ReleaseClient, ReleaseInfo, ReleasePick, ReleaseSource } from '../network/ReleaseClient';
+import { ReleaseClient, ReleaseInfo } from '../network/ReleaseClient';
 import { RcpHttpClient } from '../network/RcpHttpClient';
-import { UpdateState, downloadUrlOf, updateState } from '../state/UpdateState';
+import { UpdateState, updateState } from '../state/UpdateState';
 
 /** `pickAndStart` 的结果（调用方据此给不同文案；取消不当作错误）。 */
 export enum DownloadStart {
@@ -13,17 +13,6 @@ export enum DownloadStart {
   CANCELLED = 1,
   FAILED = 2,
   NO_URL = 3
-}
-
-/** 从择优结果里按源取下载地址（该源不在 `mirrors` 里 → 空串）。 */
-function urlFor(pick: ReleasePick, source: ReleaseSource): string {
-  for (let i: number = 0; i < pick.mirrors.length; i++) {
-    const info: ReleaseInfo = pick.mirrors[i];
-    if (info.source === source) {
-      return info.hapUrl;
-    }
-  }
-  return '';
 }
 
 /**
@@ -53,7 +42,7 @@ export function buildDownloadConfig(url: string, uri: string): request.agent.Con
 /**
  * 更新检查编排 + 建下载任务。
  *
- * - `check()`：并行问两个源 → 择优 → 逐属性写 `UpdateState`；**永不抛**，失败只把 `lastCheckOk` 置 false
+ * - `check()`：问 GitHub 的 latest → 逐属性写 `UpdateState`；**永不抛**，失败只把 `lastCheckOk` 置 false
  *   （不抹掉已知的 `latest*` 字段，否则一次网络失败会让红点意外消失）。
  * - `startDownload()`：只负责把下载交给系统下载服务（`request.agent`），传输 / 进度通知 / 失败收尾都在系统侧；
  *   App 不读文件、不校验、不保活、不自发通知。
@@ -62,22 +51,21 @@ export class UpdateManager {
   /** `http` 只为单测注入；生产调用不传。 */
   static async check(http?: HttpClient): Promise<boolean> {
     const client: ReleaseClient = new ReleaseClient(http === undefined ? new RcpHttpClient() : http);
-    const pick: ReleasePick | undefined = await client.latest();
+    const info: ReleaseInfo | undefined = await client.latest();
     const state: UpdateState = updateState();
-    if (pick === undefined) {
+    if (info === undefined) {
       state.lastCheckOk = false;
-      Logger.error('Update', 'check failed: both sources unavailable');
+      Logger.error('Update', 'check failed: release unavailable');
       return false;
     }
     state.lastCheckOk = true;
     state.lastCheckAtMs = Date.now();
-    state.latestTag = pick.chosen.tag;
-    state.latestVersion = pick.chosen.version;
-    state.notes = pick.chosen.notes;
-    state.hapName = pick.chosen.hapName;
-    state.gitcodeUrl = urlFor(pick, ReleaseSource.GITCODE);
-    state.githubUrl = urlFor(pick, ReleaseSource.GITHUB);
-    Logger.info('Update', `check ok: ${pick.chosen.tag} mirrors=${pick.mirrors.length}`);
+    state.latestTag = info.tag;
+    state.latestVersion = info.version;
+    state.notes = info.notes;
+    state.hapName = info.hapName;
+    state.githubUrl = info.hapUrl;
+    Logger.info('Update', `check ok: ${info.tag}`);
     return true;
   }
 
@@ -87,7 +75,7 @@ export class UpdateManager {
    */
   static async pickAndStart(ctx: common.Context): Promise<DownloadStart> {
     const state: UpdateState = updateState();
-    const url: string = downloadUrlOf(state);
+    const url: string = state.githubUrl;
     if (url.length === 0) {
       Logger.error('Update', 'download skipped: no url in state');
       return DownloadStart.NO_URL;

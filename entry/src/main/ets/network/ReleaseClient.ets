@@ -1,26 +1,18 @@
 /**
- * 更新检查的纯逻辑：tag 解析 / 版本比较 / release JSON 解析 / 两源择优。
+ * 更新检查的纯逻辑：tag 解析 / 版本比较 / release JSON 解析。
  *
  * 设计要点：
  * - 只做字符串与 JSON 处理，**不碰网络、不碰设备 API**（本地单测直接跑）。
- * - 两个源的 latest 响应字段同构（GitHub API 与 GitCode v5 兼容接口都返回
- *   `tag_name` / `body` / `prerelease` / `assets[].name` / `assets[].browser_download_url`），
- *   所以一个解析函数带 `source` 入参就够了，不为两站各写一份。
- * - 安装包资产按 `name` 以 `.hap` 结尾挑，**不写死文件名**（GitHub 是 `ehviewer-x.y.z.hap`、
- *   GitCode 是 `ehv-x.y.z.hap`，将来还可能改）。
+ * - 解析的是 GitHub Releases API 的 latest 响应：`tag_name` / `body` / `prerelease` /
+ *   `assets[].name` / `assets[].browser_download_url`。
+ * - 安装包资产按 `name` 以 `.hap` 结尾挑，**不写死文件名**（`ehviewer-x.y.z.hap` 只是当前习惯）。
  */
 
 import { Logger } from '../common/Logger';
 import { HttpClient, HttpResponse } from './HttpClient';
 
-/** 发布来源：下载地址优先 GitCode（国内可用性更好）。 */
-export enum ReleaseSource {
-  GITHUB = 0,
-  GITCODE = 1
-}
-
-/** 单个源解析出的 release 信息。 */
-export interface ReleaseInfo {  source: ReleaseSource;
+/** latest 响应解析出的 release 信息。 */
+export interface ReleaseInfo {
   /** tag 原文，如 `v1.1.0`（展示用）。 */
   tag: string;
   /** 去前缀后的版本号，如 `1.1.0`（比较用）。 */
@@ -33,19 +25,13 @@ export interface ReleaseInfo {  source: ReleaseSource;
   hapUrl: string;
 }
 
-/** 择优结果：`chosen` 是要展示/下载的那个，`mirrors` 只含与它**同版本**的源（GitCode 在前）。 */
-export interface ReleasePick {
-  chosen: ReleaseInfo;
-  mirrors: ReleaseInfo[];
-}
-
-/** latest 响应里的资产（两站同构；只取用得上的字段）。 */
+/** latest 响应里的资产（只取用得上的字段）。 */
 interface ReleaseAssetWire {
   name?: string;
   browser_download_url?: string;
 }
 
-/** latest 响应（两站同构）。 */
+/** latest 响应。 */
 interface ReleaseWire {
   tag_name?: string;
   body?: string;
@@ -55,7 +41,7 @@ interface ReleaseWire {
 
 /**
  * tag → 版本号：只去 `v` / `V` 前缀，其余必须全是「数字 + 点」。
- * `release-1.0`、`1.0.0-beta`、空串一律视为无法解析（该源作废，不猜）。
+ * `release-1.0`、`1.0.0-beta`、空串一律视为无法解析（不猜）。
  */
 export function parseTagName(tag: string): string | undefined {
   let text: string = tag.trim();
@@ -134,9 +120,9 @@ function pickHapAsset(wire: ReleaseWire): ReleaseAssetWire | undefined {
 
 /**
  * latest 响应体 → `ReleaseInfo`。
- * 预发布 / tag 无法解析 / 没有 `.hap` 资产 / JSON 不合法 → `undefined`（调用方按「该源不可用」处理）。
+ * 预发布 / tag 无法解析 / 没有 `.hap` 资产 / JSON 不合法 → `undefined`（调用方按「本次检查失败」处理）。
  */
-export function parseRelease(body: string, source: ReleaseSource): ReleaseInfo | undefined {
+export function parseRelease(body: string): ReleaseInfo | undefined {
   let wire: ReleaseWire;
   try {
     wire = JSON.parse(body) as ReleaseWire;
@@ -161,49 +147,15 @@ export function parseRelease(body: string, source: ReleaseSource): ReleaseInfo |
   const notes: string = wire.body === undefined ? '' : wire.body;
   const hapName: string = asset.name === undefined ? '' : asset.name;
   const hapUrl: string = asset.browser_download_url === undefined ? '' : asset.browser_download_url;
-  return { source: source, tag: tag, version: version, notes: notes, hapName: hapName, hapUrl: hapUrl };
+  return { tag: tag, version: version, notes: notes, hapName: hapName, hapUrl: hapUrl };
 }
 
-/**
- * 两源择优：取版本高者；**版本相同取 GitCode**（优先下载源）。
- * `mirrors` 只保留与 `chosen` 同版本的源——不同版本的包内容不同，拿另一个源当"备用下载地址"
- * 只会下成另一个版本，不属于回退。
- */
-export function pickBetter(github: ReleaseInfo | undefined, gitcode: ReleaseInfo | undefined): ReleasePick | undefined {
-  if (github !== undefined && gitcode !== undefined) {
-    const cmp: number = compareVersion(gitcode.version, github.version);
-    if (cmp > 0) {
-      const only: ReleaseInfo[] = [gitcode];
-      return { chosen: gitcode, mirrors: only };
-    }
-    if (cmp === 0) {
-      const both: ReleaseInfo[] = [gitcode, github];
-      return { chosen: gitcode, mirrors: both };
-    }
-    const only: ReleaseInfo[] = [github];
-    return { chosen: github, mirrors: only };
-  }
-  if (gitcode !== undefined) {
-    const only: ReleaseInfo[] = [gitcode];
-    return { chosen: gitcode, mirrors: only };
-  }
-  if (github !== undefined) {
-    const only: ReleaseInfo[] = [github];
-    return { chosen: github, mirrors: only };
-  }
-  return undefined;
-}
-
-/** latest 接口（两源各一）：GitCode 国内可用性好，下载优先走它。 */
+/** latest 接口：GitHub 是唯一发布源。 */
 const GITHUB_LATEST: string = 'https://api.github.com/repos/vaple/Ehviewer_ohos/releases/latest';
-const GITCODE_LATEST: string = 'https://api.gitcode.com/api/v5/repos/u012939801/Ehviewer_ohos/releases/latest';
 /** 检查更新的超时：启动路径上的请求，宁可失败也不能拖慢首帧。 */
 const CHECK_TIMEOUT_MS: number = 5000;
 
-/**
- * 取两源的 latest release：并行请求，任一成功即用（取版本高者；同版本取 GitCode）。
- * 单个源失败只记日志，不抛给调用方。
- */
+/** 取 latest release；失败只记日志并返回 `undefined`，不抛给调用方。 */
 export class ReleaseClient {
   private http: HttpClient;
 
@@ -211,27 +163,19 @@ export class ReleaseClient {
     this.http = http;
   }
 
-  async latest(): Promise<ReleasePick | undefined> {
-    const both: (ReleaseInfo | undefined)[] = await Promise.all([
-      this.fetchOne(GITHUB_LATEST, ReleaseSource.GITHUB),
-      this.fetchOne(GITCODE_LATEST, ReleaseSource.GITCODE)
-    ]);
-    return pickBetter(both[0], both[1]);
-  }
-
-  private async fetchOne(url: string, source: ReleaseSource): Promise<ReleaseInfo | undefined> {
+  async latest(): Promise<ReleaseInfo | undefined> {
     try {
-      const resp: HttpResponse = await this.http.get(url, {
+      const resp: HttpResponse = await this.http.get(GITHUB_LATEST, {
         headers: { 'Accept': 'application/json' },
         timeoutMs: CHECK_TIMEOUT_MS
       });
-      const info: ReleaseInfo | undefined = parseRelease(resp.body, source);
+      const info: ReleaseInfo | undefined = parseRelease(resp.body);
       if (info === undefined) {
-        Logger.error('Update', `release parse failed: source=${source}`);
+        Logger.error('Update', 'release parse failed');
       }
       return info;
     } catch (e) {
-      Logger.error('Update', `release fetch failed: source=${source}: ${e}`);
+      Logger.error('Update', `release fetch failed: ${e}`);
       return undefined;
     }
   }
