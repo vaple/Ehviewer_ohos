@@ -1674,13 +1674,11 @@ export struct GalleryDetailPage {
       .rowsGap(GRID_GAP)
       .columnsGap(GRID_GAP)
       // 左右留白放在 Grid 上（头部自己的左右 padding 相应去掉）。
-      // 底部留白用 padding 而不是「尾项」：`Grid` 没有 `contentEndOffset`，padding 之外的区域不可滚动，
-      // 最后一页自然停在动作条上方（动作条是叠在上层的 `HdsActionBar`）。
-      .padding({
-        left: PAGE_PADDING,
-        right: PAGE_PADDING,
-        bottom: PAGE_PADDING + ACTION_BAR_H + ACTION_BAR_MARGIN + this.windowState.safeBottom
-      })
+      // 底部留白用 contentEndOffset，不要用 padding.bottom：padding 会缩短 Grid 的可视/懒加载区，
+      // 落在留白带里的下一行要滑过留白高度才会创建；contentEndOffset 只延长末尾滚动空间，
+      // 下一行进入屏幕即出现，最后一页仍停在动作条上方（动作条是叠在上层的 `HdsActionBar`）。
+      .padding({ left: PAGE_PADDING, right: PAGE_PADDING })
+      .contentEndOffset(PAGE_PADDING + ACTION_BAR_H + ACTION_BAR_MARGIN + this.windowState.safeBottom)
       // 列数跟着列表**内容区**宽度走（不是窗口宽度：系统分栏/自由窗口下两者不同）。
       .onAreaChange((_old: Area, now: Area) => {
         const w: number = Number(now.width);
